@@ -14,7 +14,7 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, Field
 
-from app.tools.base import to_python
+from app.tools.base import is_date_like, to_python
 
 ColumnKind = Literal["numeric", "categorical", "datetime", "boolean", "text", "empty"]
 
@@ -120,21 +120,10 @@ class ProfilingService:
             return "boolean"
         if pd.api.types.is_numeric_dtype(series):
             return "numeric"
-        if pd.api.types.is_datetime64_any_dtype(series):
-            return "datetime"
-        if self._looks_like_dates(non_null):
+        if pd.api.types.is_datetime64_any_dtype(series) or is_date_like(non_null):
             return "datetime"
         unique = non_null.nunique()
         return "categorical" if unique <= 20 or unique / len(non_null) <= 0.5 else "text"
-
-    @staticmethod
-    def _looks_like_dates(values: pd.Series) -> bool:
-        """True if most text values parse as dates (checked on a sample)."""
-        sample = values.astype(str).head(200)
-        if not sample.str.contains(r"\d{1,4}[-/.]\d{1,2}", regex=True).mean() > 0.9:
-            return False
-        parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
-        return parsed.notna().mean() > 0.9
 
     def _flags(self, name: str, kind: ColumnKind, unique: int, missing_pct: float) -> list[str]:
         flags = []

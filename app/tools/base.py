@@ -127,6 +127,19 @@ def to_python(value: Any) -> Any:
     return value.item() if hasattr(value, "item") else value
 
 
+def is_date_like(series: pd.Series) -> bool:
+    """True for datetime columns, or text columns whose values mostly parse as dates."""
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return True
+    values = series.dropna()
+    if values.empty or pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        return False
+    sample = values.astype(str).head(200)
+    if not sample.str.contains(r"\d{1,4}[-/.]\d{1,2}", regex=True).mean() > 0.9:
+        return False
+    return pd.to_datetime(sample, errors="coerce", format="mixed").notna().mean() > 0.9
+
+
 # ----------------------------------------------------------------------
 # Manual check:  python app/tools/base.py
 # ----------------------------------------------------------------------

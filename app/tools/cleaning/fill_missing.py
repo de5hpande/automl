@@ -6,7 +6,7 @@ import pandas as pd
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.exceptions import ToolError
-from app.tools.base import BaseDataTool, ToolCategory, ToolResult, to_python
+from app.tools.base import BaseDataTool, ToolCategory, ToolResult, is_date_like, to_python
 from app.tools.registry import register_tool
 
 Strategy = Literal["auto", "mean", "median", "mode", "constant"]
@@ -47,7 +47,7 @@ class FillMissingTool(BaseDataTool):
         "Fill missing values in one or more columns using median, mean, most frequent "
         "value, a constant, or an automatic choice based on column type. "
         "The fill value is computed over the WHOLE column; it cannot compute "
-        "values per group (e.g. per plan)."
+        "values per group (e.g. per plan). Date columns are skipped unless named."
     )
     category = ToolCategory.CLEANING
     args_schema = FillMissingArgs
@@ -57,9 +57,15 @@ class FillMissingTool(BaseDataTool):
     def run(self, df: pd.DataFrame, args: FillMissingArgs) -> ToolResult:
         self.require_columns(df, args.columns)
 
-        targets = args.columns or [c for c in df.columns if df[c].isna().any()]
-        filled: dict[str, dict[str, Any]] = {}
+        if args.columns:
+            targets, skipped = args.columns, []
+        else:
+            # "Fill everything" never invents dates: date columns are left for the user to decide.
+            with_missing = [c for c in df.columns if df[c].isna().any()]
+            skipped = [c for c in with_missing if is_date_like(df[c])]
+            targets = [c for c in with_missing if c not in skipped]
 
+        filled: dict[str, dict[str, Any]] = {}
         for column in targets:
             missing = int(df[column].isna().sum())
             if missing == 0:
@@ -74,7 +80,13 @@ class FillMissingTool(BaseDataTool):
             if total
             else "No missing values to fill"
         )
-        return ToolResult(summary=summary, df=df, details={"columns": filled, "total_filled": total})
+        if skipped:
+            summary += f"; skipped date column(s): {', '.join(skipped)}"
+        return ToolResult(
+            summary=summary,
+            df=df,
+            details={"columns": filled, "total_filled": total, "skipped_date_columns": skipped},
+        )
 
     def _fill_value_for(self, series: pd.Series, args: FillMissingArgs) -> Any:
         """Pick the fill value for one column (Strategy: one branch per option)."""
@@ -84,7 +96,14 @@ class FillMissingTool(BaseDataTool):
             case "constant":
                 return args.fill_value
             case "auto":
-                return series.median() if is_numeric else self.UNKNOWN_LABEL
+                if is_numeric:
+                    return series.median()
+                if is_date_like(series):
+                    raise ToolError(
+                        f"'{series.name}' holds dates; 'auto' would write '{self.UNKNOWN_LABEL}' into it. "
+                        "Use 'mode' or 'constant' with a date."
+                    )
+                return self.UNKNOWN_LABEL
             case "mode":
                 modes = series.mode(dropna=True)
                 if modes.empty:
@@ -107,6 +126,7 @@ if __name__ == "__main__":
         {
             "plan": ["basic", None, "pro", None, "basic"],
             "months": [12, None, 5, 30, None],
+            "signup_date": ["2025-01-03", None, "2025-02-11", "2025-03-09", "2025-04-20"],
         }
     )
     tool = FillMissingTool()
@@ -118,7 +138,11 @@ if __name__ == "__main__":
     mode = tool.execute(data, {"columns": ["plan"], "strategy": "mode"})
     print("mode     :", mode.summary, mode.details["columns"])
 
-    for bad in ({"strategy": "constant"}, {"columns": ["plan"], "strategy": "mean"}):
+    for bad in (
+        {"strategy": "constant"},
+        {"columns": ["plan"], "strategy": "mean"},
+        {"columns": ["signup_date"], "strategy": "auto"},
+    ):
         try:
             tool.execute(data, bad)
         except ToolError as err:

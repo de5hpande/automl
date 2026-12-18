@@ -213,8 +213,9 @@ class SessionNodes:
     ) -> tuple[DatasetVersion | None, str]:
         """Returns (new version or None if nothing changed, summary)."""
         if kind == PendingKind.DATA_CHANGE:
-            # Already computed and saved as a proposal before review: just make it current.
-            return DatasetVersion.model_validate(pending["version"]), pending["summary"]
+            # Already computed and saved as a proposal before review: make it current, with a final label.
+            version = DatasetVersion.model_validate(pending["version"])
+            return version.model_copy(update={"note": pending["summary"][:200]}), pending["summary"]
 
         request = ExecutionRequest(
             query=pending.get("query", ""), df=self._load(state), dataset_name=state["dataset_name"]
