@@ -9,6 +9,9 @@ requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
+    # Step 3 - tools
+    "pandas>=2.2",
+    "langchain-core>=0.3",
 ]
 
 [build-system]

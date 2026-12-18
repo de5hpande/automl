@@ -122,7 +122,12 @@ Never name a module after a stdlib module (e.g. logging.py, types.py) — it bre
 |---|---|---|
 | 1 | Skeleton + `core/` (config, logging, exceptions) | ✅ Done |
 | 2 | `events/` (StepEvent types, sinks, EventEmitter with `step()` context manager) | ✅ Done |
-| 3 | `tools/` base class + registry (auto-discovery) + first cleaning tools | ⏳ Next |
+| 3 | `tools/`: BaseDataTool, ToolResult, ToolRegistry (`@register_tool` + `discover()`), cleaning tools `drop_duplicates`, `fill_missing` | ✅ Done |
+| 4 | `executors/`: BaseExecutor + ExecutorChain (tool → SQL → sandbox), ToolExecutor first | ⏳ Next |
+
+Tool design notes: the LLM only picks tool name + args (validated by the tool's Pydantic
+`args_schema`, exposed via `to_llm_schema()` for `bind_tools`); the executor passes the
+DataFrame in. Tools run on a copy and return `ToolResult(summary, df | None, details)`.
 
 ## 4. Later phases (to be defined)
 - Phase 2: Goal/target selection, model training & comparison

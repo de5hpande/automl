@@ -31,4 +31,9 @@ python app/core/exceptions.py
 python app/events/models.py
 python app/events/sinks.py
 python app/events/emitter.py
+
+python app/tools/base.py
+python app/tools/cleaning/drop_duplicates.py
+python app/tools/cleaning/fill_missing.py
+python app/tools/registry.py
 ```
