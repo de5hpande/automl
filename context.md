@@ -128,8 +128,26 @@ Never name a module after a stdlib module (e.g. logging.py, types.py) — it bre
 | 5a | `llm/`: LLMFactory (LangChain `init_chat_model`, OpenAI default); LLM settings in config (`AI_LLM_MODEL`, `OPENAI_API_KEY`) | ✅ Done |
 | 5b | SQL tier: DuckDBSession (in-memory, external access off + config locked), SqlGuard (single SELECT via DuckDB parser), LLMSqlGenerator (prompt + structured output `SqlDraft{can_answer, kind, sql, explanation}`), SqlExecutor (1 repair retry; `answer` → table preview, `transform` → new dataset version) | ✅ Done |
 
-Known limitation (until LLM router/planner): keyword stand-ins can misroute, e.g. "fill missing
-months with the median of the same plan" goes to tools and fills with the GLOBAL median.
+Human-in-the-loop approval policy (✅ finalized 2026-12-18) — implemented in the LangGraph layer
+with `interrupt()` + `Command(resume=...)` + checkpointer:
+
+| Request type | Approval? |
+|---|---|
+| Question / answer (read-only) | No |
+| Plot / analysis (read-only) | No |
+| Data change via tools or SQL | Yes — compute on a copy, show before/after preview, approve before saving |
+| Data change via sandbox (LLM-written code) | Yes — approve plan + code BEFORE running |
+| Initial cleaning plan after upload | Yes |
+
+Users can approve, reject, or EDIT (e.g. change tool args) — the graph resumes with the edits.
+Executors never mutate data: they return a proposed new version in `ExecutionResult.df`;
+only the graph saves it after approval.
+
+| 6 | LLMTierRouter (structured output) + LLMToolPlanner (`bind_tools`, fills args); `ExecutionRequest.data_summary()` (column names/types/missing only, no values) passed to router/planner; DuckDB hints in SQL prompt; "Fixing SQL" step shows previous error | ✅ Done |
+
+Keyword router/planner remain as offline/testing stand-ins. Tool descriptions are what the
+LLM reads to pick tools, so tool limits (e.g. fill_missing is whole-column, not per-group)
+must be stated in the tool's `description`.
 
 Tier routing (✅ finalized 2026-12-18 — option C): a TierRouter (LLM in production,
 structured output `RouteDecision{tier, reason}`) picks the STARTING tier; if that tier raises

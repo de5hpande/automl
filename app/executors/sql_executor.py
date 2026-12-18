@@ -58,7 +58,8 @@ class SqlExecutor(BaseExecutor):
 
             for attempt in range(1, self._max_attempts + 1):
                 title = "Writing SQL" if attempt == 1 else "Fixing SQL"
-                with emitter.step(title, parent_id=parent_id) as step:
+                payload = {"previous_error": error} if error else {}
+                with emitter.step(title, parent_id=parent_id, **payload) as step:
                     draft = self._generator.generate(request.query, schema, previous_error=error)
                     step.set_result(explanation=draft.explanation)
 
@@ -194,15 +195,15 @@ if __name__ == "__main__":
 
     from app.executors.chain import ExecutorChain
     from app.executors.sql_generator import LLMSqlGenerator
-    from app.executors.tier_router import KeywordTierRouter
+    from app.executors.tier_router import LLMTierRouter
     from app.executors.tool_executor import ToolExecutor
-    from app.executors.tool_planner import KeywordToolPlanner
+    from app.executors.tool_planner import LLMToolPlanner
     from app.tools.registry import tool_registry
 
     tool_registry.discover()
     chain = ExecutorChain(
-        [ToolExecutor(tool_registry, KeywordToolPlanner()), SqlExecutor(LLMSqlGenerator())],
-        KeywordTierRouter(),
+        [ToolExecutor(tool_registry, LLMToolPlanner()), SqlExecutor(LLMSqlGenerator())],
+        LLMTierRouter(tools=tool_registry.list_tools()),
     )
     for query in (
         "average months per plan",

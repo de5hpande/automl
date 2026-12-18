@@ -35,7 +35,7 @@ class ToolExecutor(BaseExecutor):
         emitter: EventEmitter,
         parent_id: str | None = None,
     ) -> ExecutionResult:
-        calls = self._planner.plan(request.query, self._registry.list_tools())
+        calls = self._planner.plan(request.query, self._registry.list_tools(), request.data_summary())
         if not calls:
             raise CannotHandleError("No registered tool fits this request")
 

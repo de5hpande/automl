@@ -22,6 +22,21 @@ class ExecutionRequest(BaseModel):
     df: pd.DataFrame
     dataset_name: str = "dataset"
 
+    def data_summary(self, max_columns: int = 50) -> str:
+        """Short text description of the dataset for LLM prompts.
+
+        Only column names, types and missing counts - no data values.
+        """
+        df = self.df
+        lines = [f"{self.dataset_name}: {len(df)} rows, {len(df.columns)} columns"]
+        for column in list(df.columns)[:max_columns]:
+            missing = int(df[column].isna().sum())
+            note = f", {missing} missing" if missing else ""
+            lines.append(f'- "{column}" ({df[column].dtype}{note})')
+        if len(df.columns) > max_columns:
+            lines.append(f"... and {len(df.columns) - max_columns} more columns")
+        return "\n".join(lines)
+
 
 class ExecutionResult(BaseModel):
     """What a tier returns when it handled the request.
@@ -51,6 +66,14 @@ class ExecutionResult(BaseModel):
 if __name__ == "__main__":
     request = ExecutionRequest(query="remove duplicates", df=pd.DataFrame({"a": [1, 1, 2]}))
     print("Request:", request.query, "| rows:", len(request.df))
+
+    demo = ExecutionRequest(
+        query="",
+        df=pd.DataFrame({"plan": ["basic", None], "months": [12.0, None]}),
+        dataset_name="customers.csv",
+    )
+    print("Data summary for the LLM:")
+    print(demo.data_summary())
 
     result = ExecutionResult(tier="tools", summary="Removed 1 duplicate row(s)", df=request.df.drop_duplicates())
     print("Result :", result.tier, "|", result.summary, "| changed data:", result.changed_data)

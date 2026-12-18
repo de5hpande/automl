@@ -61,7 +61,7 @@ class ExecutorChain:
         If the router names a tier this chain doesn't have (e.g. "sql"
         before the SQL tier exists), start at the first tier instead.
         """
-        decision = self._router.route(request.query, self.tiers)
+        decision = self._router.route(request.query, self.tiers, request.data_summary())
 
         if decision.tier in self.tiers:
             tier, reason = decision.tier, decision.reason

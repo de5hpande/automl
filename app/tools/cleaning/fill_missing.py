@@ -45,7 +45,9 @@ class FillMissingTool(BaseDataTool):
     name = "fill_missing"
     description = (
         "Fill missing values in one or more columns using median, mean, most frequent "
-        "value, a constant, or an automatic choice based on column type."
+        "value, a constant, or an automatic choice based on column type. "
+        "The fill value is computed over the WHOLE column; it cannot compute "
+        "values per group (e.g. per plan)."
     )
     category = ToolCategory.CLEANING
     args_schema = FillMissingArgs

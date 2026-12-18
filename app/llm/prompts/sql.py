@@ -7,6 +7,10 @@ SQL_SYSTEM = """You write DuckDB SQL for ONE table. Return a structured answer.
 Rules:
 - Write exactly one SELECT statement that uses only the table described below.
 - Quote column names with double quotes, e.g. "plan".
+- This is DuckDB, not Postgres/MySQL. Use DuckDB functions, e.g.
+  median(x), quantile_cont(x, 0.5), avg(x), string_agg(x, ','), strftime(...).
+  Aggregates work as window functions: median("months") OVER (PARTITION BY "plan").
+  Do NOT use PERCENTILE_CONT ... WITHIN GROUP or APPROX_PERCENTILE.
 - Set kind="answer" when the user asks a question about the data
   (aggregations, filters, lookups, rankings).
 - Set kind="transform" when the user wants to CHANGE the dataset
