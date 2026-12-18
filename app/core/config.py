@@ -59,6 +59,16 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AI_OPENAI_API_KEY", "OPENAI_API_KEY"),
     )
 
+    # --- PostgreSQL (chat history + graph state) -----------------------
+    checkpointer: Literal["postgres", "memory"] = Field(
+        default="postgres", description="Where LangGraph saves state: postgres (persistent) or memory (tests)."
+    )
+    database_url: SecretStr | None = Field(
+        default=None,
+        description="postgresql://user:password@host:5432/dbname",
+        validation_alias=AliasChoices("AI_DATABASE_URL", "DATABASE_URL"),
+    )
+
     # --- Sandbox -------------------------------------------------------
     sandbox_backend: str = Field(default="instabox", description="Which SandboxBackend to use.")
     sandbox_machine_name: str = Field(default="automl-sandbox", description="Name of the reused sandbox VM.")

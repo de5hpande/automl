@@ -19,6 +19,12 @@ dependencies = [
     "duckdb>=1.1",
     # Step 7 - sandbox tier
     "instabox-sdk>=0.5",
+    # Step 8 - graph, persistence (PostgreSQL), dataset versions (Parquet)
+    "langgraph>=1.0",
+    "langgraph-checkpoint-postgres>=3.0",
+    "psycopg[binary]>=3.2",
+    "psycopg-pool>=3.2",
+    "pyarrow>=15",
 ]
 
 [build-system]

@@ -146,7 +146,11 @@ only the graph saves it after approval.
 | 6 | LLMTierRouter (structured output) + LLMToolPlanner (`bind_tools`, fills args); `ExecutionRequest.data_summary()` (column names/types/missing only, no values) passed to router/planner; DuckDB hints in SQL prompt; "Fixing SQL" step shows previous error | ✅ Done |
 
 | 7 | Sandbox tier: `SandboxBackend` + `InstaBoxBackend` (reuses ONE VM, venv with pandas/numpy/matplotlib under /data/home/automl, per-run folder input/ → output/), `create_sandbox_backend()` factory, `LLMCodeGenerator` (`CodeDraft{can_answer, kind: answer/chart/transform, code}`), `SandboxExecutor` (1 repair retry; charts → PNG chart events; transform → `needs_approval=True`, run later via `run_draft()`) | ✅ Done |
-| 8 | Phase 1 LangGraph graph (upload + chat flows, HITL `interrupt()`, checkpointer, stream writer sink) | ⏳ Next |
+| 8a | Persistence + profiling: PostgreSQL pool (`create_pool`), `create_checkpointer()` (LangGraph `PostgresSaver` = chat history + graph state per `thread_id`; `memory` for tests), `DatasetStore` + `LocalDatasetStore` (versioned Parquet `data/sessions/<id>/vN.parquet`, only the `DatasetVersion` ref goes in graph state), `ProfilingService` (`DatasetProfile` card: kinds, missing, stats, flags identifier/possible_leakage/constant/high_missing, target guess) | ✅ Done |
+| 8b | Phase 1 LangGraph graph (upload + chat flows, HITL `interrupt()`, stream writer sink) | ⏳ Next |
+
+Storage split: chat history + graph state + pending approvals → **PostgreSQL** (AWS RDS, `DATABASE_URL`);
+dataset versions → Parquet files (S3 later via `DatasetStore`); per-request SQL → DuckDB in memory.
 
 InstaBox notes: free plan = 1 machine total → set `AI_SANDBOX_MACHINE_NAME` to the existing
 machine's name. `machines.exec` accepts a name, but the files API needs the machine ID, so the

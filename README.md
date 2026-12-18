@@ -53,4 +53,9 @@ python app/executors/sql_executor.py      # part 2 = real LLM call
 python app/infrastructure/sandbox/instabox_backend.py   # needs INSTABOX_API_KEY
 python app/executors/code_generator.py                  # real LLM call
 python app/executors/sandbox_executor.py                # part 2 = LLM + InstaBox
+
+python app/infrastructure/database/postgres.py          # needs DATABASE_URL
+python app/infrastructure/checkpoint/factory.py         # run twice: history grows
+python app/infrastructure/storage/local_store.py
+python app/services/profiling_service.py
 ```
