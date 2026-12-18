@@ -10,7 +10,10 @@ the UI.
     ├── ToolError
     ├── ExecutorError
     │   └── CannotHandleError   (a tier can't handle a request -> try next tier)
-    └── SandboxError
+    ├── SandboxError
+    └── SessionError
+        ├── SessionNotFoundError   (-> HTTP 404)
+        └── SessionConflictError   (-> HTTP 409, e.g. chat while an approval is pending)
 """
 
 from typing import Any
@@ -85,6 +88,24 @@ class SandboxError(AppError):
     """Code execution inside the sandbox failed."""
 
     code = "sandbox_error"
+
+
+class SessionError(AppError):
+    """A request doesn't fit the session's current state."""
+
+    code = "session_error"
+
+
+class SessionNotFoundError(SessionError):
+    """No conversation exists for this session id."""
+
+    code = "session_not_found"
+
+
+class SessionConflictError(SessionError):
+    """Not allowed right now (e.g. chatting while an approval is pending)."""
+
+    code = "session_conflict"
 
 
 # ----------------------------------------------------------------------

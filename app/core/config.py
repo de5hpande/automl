@@ -78,6 +78,15 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AI_INSTABOX_API_KEY", "INSTABOX_API_KEY"),
     )
 
+    # --- API (called by the Node.js gateway) ---------------------------
+    api_host: str = Field(default="127.0.0.1", description="Interface the API listens on.")
+    api_port: int = Field(default=8000, description="Port the API listens on.")
+    api_token: SecretStr | None = Field(
+        default=None,
+        description="Shared secret the gateway sends as X-Internal-Token. Empty = no check (local dev only).",
+    )
+    max_upload_mb: int = Field(default=100, description="Largest CSV accepted, in MB.")
+
     @property
     def is_dev(self) -> bool:
         """True when running locally in development mode."""

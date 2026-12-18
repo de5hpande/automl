@@ -61,4 +61,14 @@ python app/services/profiling_service.py
 
 python app/services/cleaning_planner.py
 python app/graph/builder.py                             # part 2 = LLM + PostgreSQL
+
+python app/api/routes/sessions.py                       # offline API check (test client)
+python app/api/main.py                                  # real server -> http://127.0.0.1:8000/docs
+```
+
+Try the running server (second terminal):
+```cmd
+curl -N -X POST http://127.0.0.1:8000/sessions/s1/upload -F "file=@data/demo_customers.csv"
+curl -N -X POST http://127.0.0.1:8000/sessions/s1/approve -H "Content-Type: application/json" -d "{\"action\": \"approve\"}"
+curl -N -X POST http://127.0.0.1:8000/sessions/s1/chat -H "Content-Type: application/json" -d "{\"message\": \"average months per plan\"}"
 ```

@@ -144,7 +144,7 @@ class SessionNodes:
                 "version": proposal.model_dump(mode="json"),
                 "before": {"rows": len(df), "columns": len(df.columns)},
                 "after": {"rows": len(result.df), "columns": len(result.df.columns)},
-                "preview": _preview(result.df),
+                "preview": preview_rows(result.df),
             }
         return None
 
@@ -250,7 +250,7 @@ def _last_user_message(state: SessionState) -> str:
     return next((str(m.content) for m in reversed(state.get("messages", [])) if m.type == "human"), "")
 
 
-def _preview(df: pd.DataFrame, n: int = 10) -> dict[str, Any]:
+def preview_rows(df: pd.DataFrame, n: int = 10) -> dict[str, Any]:
     """First rows as JSON-safe lists (NaN -> None)."""
     head = df.head(n)
     return {
