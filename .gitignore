@@ -1,0 +1,64 @@
+# ===================== Python =====================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+
+# ===================== Virtual environments =====================
+.venv/
+venv/
+env/
+ENV/
+
+# ===================== Secrets / environment =====================
+# Real env files hold API keys - never commit them. Only .env.example is tracked.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials*.json
+
+# ===================== Data & generated artifacts =====================
+# Uploaded datasets, versions, models and outputs are runtime data, not source.
+data/*
+!data/.gitkeep
+uploads/
+outputs/
+artifacts/
+models/
+*.duckdb
+*.duckdb.wal
+*.sqlite
+*.sqlite3
+*.db
+checkpoints/
+mlruns/
+
+# ===================== Testing / tooling caches =====================
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.ipynb_checkpoints/
+
+# ===================== Logs =====================
+*.log
+logs/
+
+# ===================== IDE / OS =====================
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

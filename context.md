@@ -1,0 +1,142 @@
+# AutoML AI — Project Context
+
+> Living document. Each step/decision is added here once finalized.
+> Status tags: ✅ Finalized · 📝 Draft (understood, awaiting confirmation) · ❓ Open question
+
+---
+
+## 1. Product overview 📝
+
+An AI data-scientist app (UI reference: "Megagon" prototype at
+`C:\Users\rishabh\Downloads\megagon-frontend-v9\megagon-frontend` — static, all ML simulated).
+
+User uploads a CSV → an AI agent processes it step by step → each step's progress is
+**streamed live to the UI as "thinking/execution steps"** (like modern AI chat UIs showing
+reasoning and tool calls in real time).
+
+## 2. Tech stack 📝
+
+### Architecture — 3 separate services ✅
+
+```
+React UI  ⇄  Node.js backend (gateway / user-level)  ⇄  Python AI backend (all AI work)
+```
+
+| Service | Responsibility |
+|---|---|
+| **React frontend** | UI modeled on the Megagon prototype; renders live step stream, chat, plots |
+| **Node.js backend** | User-level concerns + gateway: auth, users, projects/sessions, file upload handling, forwarding requests and streams to/from the AI backend. (Exact scope to be discussed later.) |
+| **Python AI backend** | Everything AI: LangChain + LangGraph agent, data cleaning, feature engineering, NL→SQL, sandbox execution, plots, (later) training/evaluation |
+
+| Item | Choice |
+|---|---|
+| AI orchestration | LangChain + LangGraph (**Python**) ✅ |
+| Node ⇄ Python communication | ❓ REST + SSE proxy / gRPC / message queue |
+| Streaming to UI | ❓ SSE vs WebSocket |
+| Database | ❓ PostgreSQL vs DuckDB |
+| Sandbox | ❓ e.g. Python (pandas/matplotlib) in E2B / Docker |
+| LLM provider | ❓ |
+
+## 3. Phase 1 — Data cleaning, feature engineering & analysis 📝
+
+Triggered when a CSV is uploaded. The user can also chat freely in this phase:
+ask questions about the data, request plots/diagrams for analysis, request cleaning or
+feature-engineering changes.
+
+### 3-tier execution with fallback
+
+Every request (automatic or user-asked) is routed through these tiers in order:
+
+1. **Tool execution (first choice)**
+   Predefined deterministic tools: e.g. drop duplicates, fill missing values, fix dtypes,
+   encode categoricals, create derived features, standard plots.
+   Fast, safe, predictable.
+2. **Database via NL → SQL (fallback 1)**
+   If no tool can handle it: the CSV is loaded into a DB table, the LLM converts the
+   natural-language request into SQL and executes it.
+3. **Sandbox (fallback 2 — open-ended)**
+   If neither tools nor SQL can do it: the LLM writes code and executes it in an isolated
+   sandbox (custom transforms, complex analysis/plots).
+
+### Live step streaming
+Every node/tool/tier transition emits an event to the UI
+(e.g. "Reading file → Profiling columns → Running tool: fill_missing → Falling back to SQL → Done").
+
+## 3a. Python AI backend — structure & patterns 📝
+
+Principles: OOP, SOLID, clean + commented + readable code, easy to add/remove features.
+Use LangChain/LangGraph wherever possible; outside SDKs only where they lack support.
+
+```
+automl_ai/            (repo root = Python AI backend root)
+app/
+  main.py            FastAPI app factory
+  core/              config, DI container, logging, exceptions
+  api/               routes (datasets, chat, approvals, health), schemas, SSE
+  events/            UI step-event types + EventEmitter (single event contract)
+  llm/               LLMFactory (init_chat_model), prompts
+  graphs/            BaseGraph, GraphRegistry, data_prep/ (state, graph, routing, nodes/)
+  executors/         BaseExecutor, ExecutorChain, tool / sql / sandbox executors
+  tools/             BaseDataTool (LangChain BaseTool), @register_tool registry,
+                     cleaning/, features/, analysis/  (1 file = 1 tool)
+  services/          dataset, profiling, chart services (no LangGraph inside)
+  infrastructure/    storage/, database/, sandbox/, checkpoint/  (swappable adapters)
+tests/               mirrors app/
+```
+
+| Need | Pattern |
+|---|---|
+| Add/remove tools | Registry + auto-discovery (`@register_tool`) |
+| Tools → SQL → Sandbox fallback | Chain of Responsibility (`ExecutorChain`) |
+| LLM provider swap | Factory |
+| Storage / DB / sandbox swap | Adapter + abstract base (DIP) |
+| New phases | Template Method (`BaseGraph`) + GraphRegistry |
+| UI step stream | Event Emitter, single schema `{type, step_id, title, status, payload, timestamp}` |
+| Wiring | DI container |
+
+LangGraph features: StateGraph, `interrupt()` + `Command(resume)` for approval gates,
+checkpointer for session persistence, `get_stream_writer()` + stream modes
+`custom/messages/updates` for live steps.
+
+Phase 1 graph:
+- Upload path: ingest → profile → plan_cleaning → await_approval (interrupt) → apply_plan → respond
+- Chat path: classify_intent → execute_request (ExecutorChain) → respond
+
+Event types (draft): step_started, step_completed, tool_call, fallback, sql_query,
+code_run, card (profile / cleaning_plan), approval_required, chart, table,
+message_delta, error, done.
+
+Proposed defaults (pending confirmation): FastAPI, REST + SSE (Node proxies stream),
+DuckDB for NL→SQL, chart JSON rendered in React, Pydantic models everywhere.
+
+## 3b. Build progress (step by step)
+
+Repo: https://github.com/de5hpande/automl — `main` (stable), `dev` (active work; commit here).
+
+Conventions: each module has a simple `if __name__ == "__main__":` check (no CLI args);
+run from repo root `automl_ai/` with `.venv\Scripts\python -m <module>`.
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Skeleton + `core/` (config, logging, exceptions) | ✅ Done |
+| 2 | `events/` (UI step-event types + emitter) | ⏳ Next |
+
+## 4. Later phases (to be defined)
+- Phase 2: Goal/target selection, model training & comparison
+- Phase 3: Evaluation, predictions, explanations
+
+## 5. Open questions ❓
+1. Sandbox — E2B (hosted) or self-hosted Docker? (Python is now natural since the AI backend is Python.)
+7. Node ⇄ Python communication — REST + SSE proxy, gRPC, or a queue (e.g. Redis) for long jobs?
+8. Where uploaded CSVs live — shared storage (local disk / S3 / MinIO) both services can read?
+2. Database — PostgreSQL or DuckDB?
+3. LLM provider?
+4. Streaming — SSE or WebSocket?
+5. Human approval gates before applying cleaning changes (like the prototype)?
+6. Plots — chart JSON rendered in React (e.g. Recharts) or images from the sandbox?
+
+## 6. Decision log
+| Date | Decision | Status |
+|---|---|---|
+| 2026-12-18 | Overall architecture + Phase 1 three-tier fallback (tools → NL2SQL → sandbox) captured | 📝 Draft |
+| 2026-12-18 | AI backend is a separate **Python** service (LangChain/LangGraph Python); Node.js is a separate gateway/user-level backend | ✅ Finalized |

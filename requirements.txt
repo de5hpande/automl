@@ -1,0 +1,8 @@
+# ---------------------------------------------------------------
+# AI backend dependencies.
+# New packages are added here step by step as features are built.
+# ---------------------------------------------------------------
+
+# Step 1 - core (settings / validation)
+pydantic>=2.7
+pydantic-settings>=2.3

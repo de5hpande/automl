@@ -1,0 +1,72 @@
+"""Application settings.
+
+All configuration is read from environment variables (or a `.env` file)
+in ONE place, so no other module ever calls `os.getenv` directly.
+
+Usage:
+    from app.core.config import get_settings
+    settings = get_settings()
+    print(settings.data_dir)
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed application settings.
+
+    Every field can be overridden with an environment variable that has
+    the `AI_` prefix, e.g. `AI_LOG_LEVEL=DEBUG`.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="AI_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",  # unknown keys in .env are ignored, not an error
+    )
+
+    # --- General -------------------------------------------------------
+    app_name: str = "automl-ai-backend"
+    environment: Literal["dev", "test", "prod"] = "dev"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # --- Storage -------------------------------------------------------
+    data_dir: Path = Field(
+        default=Path("./data"),
+        description="Folder where uploaded datasets and their versions are kept.",
+    )
+
+    @property
+    def is_dev(self) -> bool:
+        """True when running locally in development mode."""
+        return self.environment == "dev"
+
+    def ensure_dirs(self) -> None:
+        """Create the folders the app needs, if they don't exist yet."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the single shared Settings instance (created once, then cached)."""
+    return Settings()
+
+
+# ----------------------------------------------------------------------
+# Manual check:  python -m app.core.config
+# ----------------------------------------------------------------------
+if __name__ == "__main__":
+    settings = get_settings()
+    settings.ensure_dirs()
+
+    print("Settings loaded successfully:")
+    for key, value in settings.model_dump().items():
+        print(f"  {key:<12} = {value}")
+    print(f"  is_dev       = {settings.is_dev}")
+    print(f"  data_dir exists: {settings.data_dir.exists()}")
