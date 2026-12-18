@@ -35,7 +35,7 @@ React UI  ⇄  Node.js backend (gateway / user-level)  ⇄  Python AI backend (a
 | Streaming to UI | ❓ SSE vs WebSocket |
 | Database (persistent) | **PostgreSQL** ✅ (sessions, metadata, history — later) |
 | Temp DB for SQL tier | **DuckDB** ✅ in-memory, per request (NL→SQL on the current DataFrame) |
-| Sandbox | ❓ e.g. Python (pandas/matplotlib) in E2B / Docker |
+| Sandbox | **InstaBox** ✅ (instabox.sh cloud VM, free tier) behind `SandboxBackend` adapter; local Docker (`llm-sandbox`) possible later |
 | LLM provider | **OpenAI** ✅ default, via LangChain `init_chat_model` (switchable by config) |
 
 ## 3. Phase 1 — Data cleaning, feature engineering & analysis 📝
@@ -144,6 +144,13 @@ Executors never mutate data: they return a proposed new version in `ExecutionRes
 only the graph saves it after approval.
 
 | 6 | LLMTierRouter (structured output) + LLMToolPlanner (`bind_tools`, fills args); `ExecutionRequest.data_summary()` (column names/types/missing only, no values) passed to router/planner; DuckDB hints in SQL prompt; "Fixing SQL" step shows previous error | ✅ Done |
+
+| 7 | Sandbox tier: `SandboxBackend` + `InstaBoxBackend` (reuses ONE VM, venv with pandas/numpy/matplotlib under /data/home/automl, per-run folder input/ → output/), `create_sandbox_backend()` factory, `LLMCodeGenerator` (`CodeDraft{can_answer, kind: answer/chart/transform, code}`), `SandboxExecutor` (1 repair retry; charts → PNG chart events; transform → `needs_approval=True`, run later via `run_draft()`) | ✅ Done |
+| 8 | Phase 1 LangGraph graph (upload + chat flows, HITL `interrupt()`, checkpointer, stream writer sink) | ⏳ Next |
+
+InstaBox notes: free plan = 1 machine total → set `AI_SANDBOX_MACHINE_NAME` to the existing
+machine's name. `machines.exec` accepts a name, but the files API needs the machine ID, so the
+backend resolves name → ID once in `_ensure_ready()`.
 
 Keyword router/planner remain as offline/testing stand-ins. Tool descriptions are what the
 LLM reads to pick tools, so tool limits (e.g. fill_missing is whole-column, not per-group)

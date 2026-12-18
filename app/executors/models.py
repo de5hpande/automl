@@ -54,6 +54,7 @@ class ExecutionResult(BaseModel):
     summary: str
     df: pd.DataFrame | None = None
     details: dict[str, Any] = Field(default_factory=dict)
+    needs_approval: bool = False   # True = proposal only (e.g. sandbox transform not run yet)
 
     @property
     def changed_data(self) -> bool:

@@ -59,6 +59,15 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AI_OPENAI_API_KEY", "OPENAI_API_KEY"),
     )
 
+    # --- Sandbox -------------------------------------------------------
+    sandbox_backend: str = Field(default="instabox", description="Which SandboxBackend to use.")
+    sandbox_machine_name: str = Field(default="automl-sandbox", description="Name of the reused sandbox VM.")
+    sandbox_timeout_seconds: int = Field(default=120, description="Max run time per code execution.")
+    instabox_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AI_INSTABOX_API_KEY", "INSTABOX_API_KEY"),
+    )
+
     @property
     def is_dev(self) -> bool:
         """True when running locally in development mode."""

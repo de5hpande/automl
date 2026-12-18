@@ -17,6 +17,8 @@ dependencies = [
     "langchain-openai>=1.0",
     # Step 5b - SQL tier (temporary in-memory DB)
     "duckdb>=1.1",
+    # Step 7 - sandbox tier
+    "instabox-sdk>=0.5",
 ]
 
 [build-system]

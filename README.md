@@ -49,4 +49,8 @@ python app/infrastructure/database/duckdb_session.py
 python app/executors/sql_guard.py
 python app/executors/sql_generator.py     # real LLM call
 python app/executors/sql_executor.py      # part 2 = real LLM call
+
+python app/infrastructure/sandbox/instabox_backend.py   # needs INSTABOX_API_KEY
+python app/executors/code_generator.py                  # real LLM call
+python app/executors/sandbox_executor.py                # part 2 = LLM + InstaBox
 ```
