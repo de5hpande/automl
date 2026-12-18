@@ -1,0 +1,44 @@
+"""Graph state for one chat session (one thread_id).
+
+Saved after every step by the checkpointer (PostgreSQL), so chat history,
+the current dataset version and pending approvals survive restarts.
+
+Only small JSON-safe values live here. DataFrames stay in the DatasetStore;
+the state keeps the DatasetVersion reference (as a dict).
+"""
+
+from enum import StrEnum
+from typing import Any, Literal
+
+from langgraph.graph import MessagesState
+from pydantic import BaseModel
+
+
+class SessionState(MessagesState, total=False):
+    """`messages` (chat history) comes from MessagesState."""
+
+    action: Literal["upload", "chat"]   # set by the caller on each new run
+    session_id: str
+    upload_path: str | None             # upload only: CSV file to ingest
+    dataset_name: str
+    dataset: dict[str, Any] | None      # current DatasetVersion
+    history: list[dict[str, Any]]       # accepted versions, oldest first
+    profile: dict[str, Any] | None      # DatasetProfile of the uploaded data
+    pending: dict[str, Any] | None      # proposal waiting for approval (shown in the UI)
+
+
+class PendingKind(StrEnum):
+    """What a pending proposal is (decides how `apply` handles it)."""
+
+    CLEANING_PLAN = "cleaning_plan"     # tool steps, nothing run yet
+    DATA_CHANGE = "data_change"         # tools/SQL result, saved as a proposed version
+    SANDBOX_CODE = "sandbox_code"       # code, not run yet
+
+
+class ReviewDecision(BaseModel):
+    """The user's answer to an approval request (the `Command(resume=...)` value)."""
+
+    action: Literal["approve", "reject", "edit"]
+    steps: list[dict[str, Any]] | None = None   # edit a cleaning plan: the new steps
+    code: str | None = None                     # edit sandbox code
+    feedback: str = ""

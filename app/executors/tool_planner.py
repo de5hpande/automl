@@ -56,6 +56,19 @@ class KeywordToolPlanner(ToolPlanner):
         ]
 
 
+class StaticToolPlanner(ToolPlanner):
+    """Returns a fixed list of calls, e.g. an approved cleaning plan.
+
+    No LLM and no guessing: what the user approved is exactly what runs.
+    """
+
+    def __init__(self, calls: list[ToolCall]) -> None:
+        self._calls = list(calls)
+
+    def plan(self, query: str, tools: list[BaseDataTool], data_summary: str = "") -> list[ToolCall]:
+        return list(self._calls)
+
+
 class LLMToolPlanner(ToolPlanner):
     """LLM picks tools AND their arguments via `bind_tools` (native tool calling).
 

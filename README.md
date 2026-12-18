@@ -58,4 +58,7 @@ python app/infrastructure/database/postgres.py          # needs DATABASE_URL
 python app/infrastructure/checkpoint/factory.py         # run twice: history grows
 python app/infrastructure/storage/local_store.py
 python app/services/profiling_service.py
+
+python app/services/cleaning_planner.py
+python app/graph/builder.py                             # part 2 = LLM + PostgreSQL
 ```

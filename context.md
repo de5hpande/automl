@@ -147,7 +147,12 @@ only the graph saves it after approval.
 
 | 7 | Sandbox tier: `SandboxBackend` + `InstaBoxBackend` (reuses ONE VM, venv with pandas/numpy/matplotlib under /data/home/automl, per-run folder input/ → output/), `create_sandbox_backend()` factory, `LLMCodeGenerator` (`CodeDraft{can_answer, kind: answer/chart/transform, code}`), `SandboxExecutor` (1 repair retry; charts → PNG chart events; transform → `needs_approval=True`, run later via `run_draft()`) | ✅ Done |
 | 8a | Persistence + profiling: PostgreSQL pool (`create_pool`), `create_checkpointer()` (LangGraph `PostgresSaver` = chat history + graph state per `thread_id`; `memory` for tests), `DatasetStore` + `LocalDatasetStore` (versioned Parquet `data/sessions/<id>/vN.parquet`, only the `DatasetVersion` ref goes in graph state), `ProfilingService` (`DatasetProfile` card: kinds, missing, stats, flags identifier/possible_leakage/constant/high_missing, target guess) | ✅ Done |
-| 8b | Phase 1 LangGraph graph (upload + chat flows, HITL `interrupt()`, stream writer sink) | ⏳ Next |
+| 8b | Phase 1 LangGraph graph `app/graph/`: `SessionState` (messages + dataset ref + history + profile + pending), nodes ingest → profile → plan_cleaning / respond → `review` (`interrupt()`; resume with `{"action": approve/reject/edit}`) → apply; `RuleCleaningPlanner` (profile → tool steps + notes), `StaticToolPlanner` (runs approved steps exactly), `StreamWriterSink` (events → `stream_mode="custom"`), `GraphDeps` + `create_default_deps()` | ✅ Done |
+| 8c | FastAPI SSE API (upload / chat / approve endpoints streaming graph events) | ⏳ Next |
+
+Graph rules: DataFrames never go into state (only `DatasetVersion` refs); `review` has no side effects
+before `interrupt()` (a paused node re-runs from its top on resume); tools/SQL data changes are saved
+as a *proposed* version before review and promoted on approve; sandbox transforms run only after approval.
 
 Storage split: chat history + graph state + pending approvals → **PostgreSQL** (AWS RDS, `DATABASE_URL`);
 dataset versions → Parquet files (S3 later via `DatasetStore`); per-request SQL → DuckDB in memory.
