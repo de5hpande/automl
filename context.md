@@ -123,7 +123,13 @@ Never name a module after a stdlib module (e.g. logging.py, types.py) — it bre
 | 1 | Skeleton + `core/` (config, logging, exceptions) | ✅ Done |
 | 2 | `events/` (StepEvent types, sinks, EventEmitter with `step()` context manager) | ✅ Done |
 | 3 | `tools/`: BaseDataTool, ToolResult, ToolRegistry (`@register_tool` + `discover()`), cleaning tools `drop_duplicates`, `fill_missing` | ✅ Done |
-| 4 | `executors/`: BaseExecutor + ExecutorChain (tool → SQL → sandbox), ToolExecutor first | ⏳ Next |
+| 4 | `executors/`: BaseExecutor, ExecutorChain, TierRouter (Sequential / Keyword), ToolPlanner (Keyword), ToolExecutor; `routing` event | ✅ Done |
+| 5 | SQL tier (DuckDB + NL→SQL) | ⏳ Next |
+
+Tier routing (✅ finalized 2026-12-18 — option C): a TierRouter (LLM in production,
+structured output `RouteDecision{tier, reason}`) picks the STARTING tier; if that tier raises
+CannotHandleError the chain falls FORWARD only (tools → sql → sandbox), never back.
+Keyword-based router/planner are temporary stand-ins until the LLM step.
 
 Tool design notes: the LLM only picks tool name + args (validated by the tool's Pydantic
 `args_schema`, exposed via `to_llm_schema()` for `bind_tools`); the executor passes the

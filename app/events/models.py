@@ -37,6 +37,7 @@ class EventType(StrEnum):
 
     # --- Execution details (3-tier: tool -> SQL -> sandbox) ------------
     TOOL_CALL = "tool_call"
+    ROUTING = "routing"            # which tier was chosen first, and why
     FALLBACK = "fallback"          # a tier could not handle it, trying the next one
     SQL_QUERY = "sql_query"        # generated SQL (shown in "View query")
     CODE_RUN = "code_run"          # sandbox code (shown in "View code")

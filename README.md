@@ -36,4 +36,10 @@ python app/tools/base.py
 python app/tools/cleaning/drop_duplicates.py
 python app/tools/cleaning/fill_missing.py
 python app/tools/registry.py
+
+python app/executors/models.py
+python app/executors/tier_router.py
+python app/executors/chain.py
+python app/executors/tool_planner.py
+python app/executors/tool_executor.py
 ```

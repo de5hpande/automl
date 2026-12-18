@@ -144,6 +144,15 @@ class EventEmitter:
             payload={"from": from_tier, "to": to_tier, "reason": reason},
         )
 
+    def routing(self, tier: str, reason: str, parent_id: str | None = None) -> StepEvent:
+        """The router picked the starting tier (UI: "Routing → sql: needs grouping")."""
+        return self.emit(
+            EventType.ROUTING,
+            title=f"Routing to {tier}",
+            parent_id=parent_id,
+            payload={"tier": tier, "reason": reason},
+        )
+
     def sql_query(self, sql: str, parent_id: str | None = None) -> StepEvent:
         """Generated SQL query (UI shows it under "View query")."""
         return self.emit(EventType.SQL_QUERY, title="Running SQL query", parent_id=parent_id, payload={"sql": sql})
