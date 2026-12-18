@@ -1,8 +1,4 @@
-# ---------------------------------------------------------------
-# AI backend dependencies.
-# New packages are added here step by step as features are built.
-# ---------------------------------------------------------------
-
-# Step 1 - core (settings / validation)
-pydantic>=2.7
-pydantic-settings>=2.3
+# Installs this project in editable mode, so `app` is importable from anywhere
+# and any file can be run with `python app/.../file.py`.
+# Dependencies themselves are listed in pyproject.toml.
+-e .

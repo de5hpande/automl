@@ -1,0 +1,20 @@
+[project]
+name = "automl-ai"
+version = "0.1.0"
+description = "Python AI backend for the AutoML app (LangChain + LangGraph)."
+readme = "README.md"
+requires-python = ">=3.12"
+
+# Dependencies are added here step by step as features are built.
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+# Only the `app` package is part of the project (not data/, tests/ ...).
+[tool.setuptools.packages.find]
+include = ["app*"]

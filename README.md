@@ -13,20 +13,22 @@ See [`context.md`](context.md) for architecture, decisions and build progress.
 
 ```powershell
 uv venv --python 3.12 .venv
-uv pip install -r requirements.txt
+uv pip install -r requirements.txt   # installs the project in editable mode
 copy .env.example .env
 ```
 
 ## Run a module check
 
-Each module has a small `if __name__ == "__main__":` check. Run from the repo root:
+Each module has a small `if __name__ == "__main__":` check. Activate the venv, then from the repo root:
 
 ```powershell
-.\.venv\Scripts\python -m app.core.config
-.\.venv\Scripts\python -m app.core.logging
-.\.venv\Scripts\python -m app.core.exceptions
+.\.venv\Scripts\activate
 
-.\.venv\Scripts\python -m app.events.types
-.\.venv\Scripts\python -m app.events.sinks
-.\.venv\Scripts\python -m app.events.emitter
+python app/core/config.py
+python app/core/logger.py
+python app/core/exceptions.py
+
+python app/events/models.py
+python app/events/sinks.py
+python app/events/emitter.py
 ```

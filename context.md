@@ -114,7 +114,9 @@ DuckDB for NL→SQL, chart JSON rendered in React, Pydantic models everywhere.
 Repo: https://github.com/de5hpande/automl — `main` (stable), `dev` (active work; commit here).
 
 Conventions: each module has a simple `if __name__ == "__main__":` check (no CLI args);
-run from repo root `automl_ai/` with `.venv\Scripts\python -m <module>`.
+activate the venv and run from repo root `automl_ai/` with `python app/.../file.py`.
+Project is installed in editable mode (`uv pip install -r requirements.txt` → `-e .`), deps live in `pyproject.toml`.
+Never name a module after a stdlib module (e.g. logging.py, types.py) — it breaks direct runs.
 
 | Step | What | Status |
 |---|---|---|

@@ -21,9 +21,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from app.core.logging import get_logger
+from app.core.logger import get_logger
 from app.events.sinks import EventSink
-from app.events.types import EventType, StepEvent, StepStatus
+from app.events.models import EventType, StepEvent, StepStatus
 
 logger = get_logger(__name__)
 
@@ -208,7 +208,7 @@ def _elapsed_ms(start: float) -> int:
 
 
 # ----------------------------------------------------------------------
-# Manual check:  python -m app.events.emitter
+# Manual check:  python app/events/emitter.py
 # Simulates what the UI would receive for an upload + a chat request.
 # ----------------------------------------------------------------------
 if __name__ == "__main__":

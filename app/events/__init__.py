@@ -4,7 +4,7 @@ Every visible step (reading a file, running a tool, falling back to SQL,
 drawing a chart...) is sent to the UI as one `StepEvent`.
 
 Modules:
-    types.py   - EventType, StepStatus, StepEvent (the event shape)
+    models.py  - EventType, StepStatus, StepEvent (the event shape)
     sinks.py   - where events go (ListSink, PrintSink, ...)
     emitter.py - EventEmitter, the one place that creates events
 

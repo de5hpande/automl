@@ -2,7 +2,7 @@
 
 Call `setup_logging()` once at startup, then in any module:
 
-    from app.core.logging import get_logger
+    from app.core.logger import get_logger
     logger = get_logger(__name__)
     logger.info("something happened")
 """
@@ -45,7 +45,7 @@ def get_logger(name: str) -> logging.Logger:
 
 
 # ----------------------------------------------------------------------
-# Manual check:  python -m app.core.logging
+# Manual check:  python app/core/logger.py
 # ----------------------------------------------------------------------
 if __name__ == "__main__":
     setup_logging("DEBUG")

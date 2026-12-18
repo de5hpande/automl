@@ -13,7 +13,7 @@ To add a new destination (e.g. Redis, a websocket), write a class with
 
 from typing import Protocol
 
-from app.events.types import StepEvent
+from app.events.models import StepEvent
 
 
 class EventSink(Protocol):
@@ -52,10 +52,10 @@ class PrintSink:
 
 
 # ----------------------------------------------------------------------
-# Manual check:  python -m app.events.sinks
+# Manual check:  python app/events/sinks.py
 # ----------------------------------------------------------------------
 if __name__ == "__main__":
-    from app.events.types import EventType, StepStatus
+    from app.events.models import EventType, StepStatus
 
     sample = StepEvent(type=EventType.TOOL_CALL, title="drop_duplicates", status=StepStatus.RUNNING)
 

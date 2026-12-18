@@ -88,7 +88,7 @@ class SandboxError(AppError):
 
 
 # ----------------------------------------------------------------------
-# Manual check:  python -m app.core.exceptions
+# Manual check:  python app/core/exceptions.py
 # ----------------------------------------------------------------------
 if __name__ == "__main__":
     try:

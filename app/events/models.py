@@ -105,7 +105,7 @@ class StepEvent(BaseModel):
 
 
 # ----------------------------------------------------------------------
-# Manual check:  python -m app.events.types
+# Manual check:  python app/events/models.py
 # ----------------------------------------------------------------------
 if __name__ == "__main__":
     event = StepEvent(

@@ -59,7 +59,7 @@ def get_settings() -> Settings:
 
 
 # ----------------------------------------------------------------------
-# Manual check:  python -m app.core.config
+# Manual check:  python app/core/config.py
 # ----------------------------------------------------------------------
 if __name__ == "__main__":
     settings = get_settings()
