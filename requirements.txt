@@ -1,4 +1,4 @@
 # Installs this project in editable mode, so `app` is importable from anywhere
 # and any file can be run with `python app/.../file.py`.
 # Dependencies themselves are listed in pyproject.toml.
--e .
+

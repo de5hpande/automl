@@ -15,6 +15,8 @@ dependencies = [
     # Step 5 - LLM
     "langchain>=1.0",
     "langchain-openai>=1.0",
+    # Step 5b - SQL tier (temporary in-memory DB)
+    "duckdb>=1.1",
 ]
 
 [build-system]

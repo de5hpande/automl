@@ -126,7 +126,10 @@ Never name a module after a stdlib module (e.g. logging.py, types.py) — it bre
 | 3 | `tools/`: BaseDataTool, ToolResult, ToolRegistry (`@register_tool` + `discover()`), cleaning tools `drop_duplicates`, `fill_missing` | ✅ Done |
 | 4 | `executors/`: BaseExecutor, ExecutorChain, TierRouter (Sequential / Keyword), ToolPlanner (Keyword), ToolExecutor; `routing` event | ✅ Done |
 | 5a | `llm/`: LLMFactory (LangChain `init_chat_model`, OpenAI default); LLM settings in config (`AI_LLM_MODEL`, `OPENAI_API_KEY`) | ✅ Done |
-| 5b | SQL tier (DuckDB in-memory + NL→SQL) | ⏳ Next |
+| 5b | SQL tier: DuckDBSession (in-memory, external access off + config locked), SqlGuard (single SELECT via DuckDB parser), LLMSqlGenerator (prompt + structured output `SqlDraft{can_answer, kind, sql, explanation}`), SqlExecutor (1 repair retry; `answer` → table preview, `transform` → new dataset version) | ✅ Done |
+
+Known limitation (until LLM router/planner): keyword stand-ins can misroute, e.g. "fill missing
+months with the median of the same plan" goes to tools and fills with the GLOBAL median.
 
 Tier routing (✅ finalized 2026-12-18 — option C): a TierRouter (LLM in production,
 structured output `RouteDecision{tier, reason}`) picks the STARTING tier; if that tier raises
