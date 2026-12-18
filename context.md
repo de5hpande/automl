@@ -119,7 +119,8 @@ run from repo root `automl_ai/` with `.venv\Scripts\python -m <module>`.
 | Step | What | Status |
 |---|---|---|
 | 1 | Skeleton + `core/` (config, logging, exceptions) | ✅ Done |
-| 2 | `events/` (UI step-event types + emitter) | ⏳ Next |
+| 2 | `events/` (StepEvent types, sinks, EventEmitter with `step()` context manager) | ✅ Done |
+| 3 | `tools/` base class + registry (auto-discovery) + first cleaning tools | ⏳ Next |
 
 ## 4. Later phases (to be defined)
 - Phase 2: Goal/target selection, model training & comparison

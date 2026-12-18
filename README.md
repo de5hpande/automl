@@ -25,4 +25,8 @@ Each module has a small `if __name__ == "__main__":` check. Run from the repo ro
 .\.venv\Scripts\python -m app.core.config
 .\.venv\Scripts\python -m app.core.logging
 .\.venv\Scripts\python -m app.core.exceptions
+
+.\.venv\Scripts\python -m app.events.types
+.\.venv\Scripts\python -m app.events.sinks
+.\.venv\Scripts\python -m app.events.emitter
 ```
