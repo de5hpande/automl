@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,6 +29,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",  # unknown keys in .env are ignored, not an error
+        env_ignore_empty=True,  # `KEY=` (blank) in .env means "not set", not ""
     )
 
     # --- General -------------------------------------------------------
@@ -40,6 +41,22 @@ class Settings(BaseSettings):
     data_dir: Path = Field(
         default=Path("./data"),
         description="Folder where uploaded datasets and their versions are kept.",
+    )
+
+    # --- LLM -----------------------------------------------------------
+    llm_provider: str = Field(
+        default="openai",
+        description="LangChain provider name for init_chat_model (openai, anthropic, ...).",
+    )
+    llm_model: str | None = Field(
+        default=None,
+        description="Model name, e.g. from your provider's model list. Required to use the LLM.",
+    )
+    llm_temperature: float = Field(default=0.0, description="0 = deterministic answers (best for SQL/routing).")
+    openai_api_key: SecretStr | None = Field(
+        default=None,
+        # Accept the standard OPENAI_API_KEY name as well as AI_OPENAI_API_KEY.
+        validation_alias=AliasChoices("AI_OPENAI_API_KEY", "OPENAI_API_KEY"),
     )
 
     @property

@@ -33,9 +33,10 @@ React UI  ⇄  Node.js backend (gateway / user-level)  ⇄  Python AI backend (a
 | AI orchestration | LangChain + LangGraph (**Python**) ✅ |
 | Node ⇄ Python communication | ❓ REST + SSE proxy / gRPC / message queue |
 | Streaming to UI | ❓ SSE vs WebSocket |
-| Database | ❓ PostgreSQL vs DuckDB |
+| Database (persistent) | **PostgreSQL** ✅ (sessions, metadata, history — later) |
+| Temp DB for SQL tier | **DuckDB** ✅ in-memory, per request (NL→SQL on the current DataFrame) |
 | Sandbox | ❓ e.g. Python (pandas/matplotlib) in E2B / Docker |
-| LLM provider | ❓ |
+| LLM provider | **OpenAI** ✅ default, via LangChain `init_chat_model` (switchable by config) |
 
 ## 3. Phase 1 — Data cleaning, feature engineering & analysis 📝
 
@@ -124,7 +125,8 @@ Never name a module after a stdlib module (e.g. logging.py, types.py) — it bre
 | 2 | `events/` (StepEvent types, sinks, EventEmitter with `step()` context manager) | ✅ Done |
 | 3 | `tools/`: BaseDataTool, ToolResult, ToolRegistry (`@register_tool` + `discover()`), cleaning tools `drop_duplicates`, `fill_missing` | ✅ Done |
 | 4 | `executors/`: BaseExecutor, ExecutorChain, TierRouter (Sequential / Keyword), ToolPlanner (Keyword), ToolExecutor; `routing` event | ✅ Done |
-| 5 | SQL tier (DuckDB + NL→SQL) | ⏳ Next |
+| 5a | `llm/`: LLMFactory (LangChain `init_chat_model`, OpenAI default); LLM settings in config (`AI_LLM_MODEL`, `OPENAI_API_KEY`) | ✅ Done |
+| 5b | SQL tier (DuckDB in-memory + NL→SQL) | ⏳ Next |
 
 Tier routing (✅ finalized 2026-12-18 — option C): a TierRouter (LLM in production,
 structured output `RouteDecision{tier, reason}`) picks the STARTING tier; if that tier raises
