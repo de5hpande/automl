@@ -71,7 +71,7 @@ class FillMissingTool(BaseDataTool):
             if missing == 0:
                 continue
             value = self._fill_value_for(df[column], args)
-            df[column] = df[column].fillna(value)
+            df[column], value = self._fill(df[column], value, args.strategy)
             filled[column] = {"filled": missing, "value": to_python(value)}
 
         total = sum(f["filled"] for f in filled.values())
@@ -87,6 +87,20 @@ class FillMissingTool(BaseDataTool):
             df=df,
             details={"columns": filled, "total_filled": total, "skipped_date_columns": skipped},
         )
+
+    @staticmethod
+    def _fill(series: pd.Series, value: Any, strategy: Strategy) -> tuple[pd.Series, Any]:
+        """Fill, keeping whole-number columns valid when the fill value is a fraction (median 11.5).
+
+        'auto' rounds to the nearest whole number so the column stays whole numbers;
+        an explicit mean / median / constant keeps the exact value and turns the column into decimals.
+        """
+        if pd.api.types.is_integer_dtype(series) and isinstance(value, float) and not value.is_integer():
+            if strategy == "auto":
+                value = round(value)
+            else:
+                series = series.astype("Float64")
+        return series.fillna(value), value
 
     def _fill_value_for(self, series: pd.Series, args: FillMissingArgs) -> Any:
         """Pick the fill value for one column (Strategy: one branch per option)."""
@@ -137,6 +151,12 @@ if __name__ == "__main__":
 
     mode = tool.execute(data, {"columns": ["plan"], "strategy": "mode"})
     print("mode     :", mode.summary, mode.details["columns"])
+
+    whole = pd.DataFrame({"qty": pd.array([10, 11, None, 12, 13], dtype="Int64")})  # median 11.5
+    auto_int = tool.execute(whole)
+    print("int auto :", auto_int.df["qty"].tolist(), auto_int.df["qty"].dtype)
+    median_int = tool.execute(whole, {"strategy": "median"})
+    print("int med  :", median_int.df["qty"].tolist(), median_int.df["qty"].dtype)
 
     for bad in (
         {"strategy": "constant"},

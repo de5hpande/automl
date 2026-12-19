@@ -60,7 +60,10 @@ class SessionNodes:
 
         with emitter.step(f"Reading {name}") as step:
             try:
-                df = pd.read_csv(path)
+                # Only empty cells are missing at load time. Placeholder text ('NA', 'null', 'N/A'...)
+                # stays as text so standardize_missing can propose it, visibly and with approval;
+                # pandas' defaults would silently erase real values such as the ticker 'NA'.
+                df = pd.read_csv(path, keep_default_na=False, na_values=[""])
             except (OSError, ValueError) as exc:  # pandas parser errors are ValueErrors
                 raise DatasetError(f"Could not read {name}: {exc}") from exc
             version = self._deps.store.save(state["session_id"], df, note=f"Uploaded {name}")

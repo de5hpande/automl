@@ -1,11 +1,19 @@
 """ProfilingService: describes a dataset for the UI profile card and for planning.
 
 For each column: kind (numeric / categorical / datetime / boolean / text / empty),
-missing values, unique count, samples, stats or top values, and flags:
+missing values, unique count, samples, stats or top values, hints (what the cleaning
+tools would change, from ColumnHintDetector) and flags:
     identifier        - looks like an ID (exclude from modelling)
     possible_leakage  - may reveal the outcome (e.g. churn_date)
     constant          - only one value
-    high_missing      - 50%+ missing
+    high_missing      - 50%+ missing (placeholders such as 'N/A' count as missing)
+    missing_tokens    - text placeholders that mean 'missing'
+    whitespace_issues - extra spaces / odd characters
+    category_variants - spelling variants of the same category
+    rare_categories   - 2+ categories under 1% of rows
+    boolean_like / numeric_as_text / date_as_text - text that is really true-false / numbers / dates
+    skewed            - numeric column with |skew| > 1
+Dataset level: target class balance and an imbalanced_target flag.
 """
 
 import re
@@ -14,6 +22,7 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, Field
 
+from app.services.column_hints import ColumnHintDetector, ColumnHints
 from app.tools.base import is_date_like, to_python
 
 ColumnKind = Literal["numeric", "categorical", "datetime", "boolean", "text", "empty"]
@@ -30,6 +39,12 @@ class ColumnProfile(BaseModel):
     stats: dict[str, float] = Field(default_factory=dict)       # numeric: min/max/mean/median/std
     top_values: dict[str, int] = Field(default_factory=dict)    # categorical: most frequent values
     flags: list[str] = Field(default_factory=list)
+    hints: ColumnHints = Field(default_factory=ColumnHints)
+
+    @property
+    def effective_missing(self) -> int:
+        """Missing values once placeholders such as 'N/A' or ' ' count as missing."""
+        return self.missing + self.hints.placeholder_count
 
 
 class DatasetProfile(BaseModel):
@@ -39,6 +54,8 @@ class DatasetProfile(BaseModel):
     duplicate_rows: int
     missing_cells: int
     target_guess: str | None
+    target_balance: dict[str, float] | None = None  # class shares, classification targets only
+    imbalanced_target: bool = False
     columns: list[ColumnProfile]
 
     def to_card(self) -> dict[str, Any]:
@@ -50,6 +67,8 @@ class DatasetProfile(BaseModel):
             "duplicate_rows": self.duplicate_rows,
             "missing_cells": self.missing_cells,
             "target_guess": self.target_guess,
+            "target_balance": self.target_balance,
+            "imbalanced_target": self.imbalanced_target,
             "column_summary": [
                 {"name": c.name, "kind": c.kind, "missing": c.missing, "unique": c.unique, "flags": c.flags}
                 for c in self.columns
@@ -60,14 +79,34 @@ class DatasetProfile(BaseModel):
 class ProfilingService:
     """Builds a DatasetProfile from a DataFrame."""
 
-    TARGET_NAMES = re.compile(r"^(churn(ed)?|target|label|outcome|class|y|sales|revenue|price)$", re.I)
+    # Most likely target names first: an outcome/label column beats a 'price' column.
+    TARGET_NAMES = (
+        re.compile(r"^(target|label|outcome|class|y)$", re.I),
+        re.compile(r"^churn(ed)?$", re.I),
+        re.compile(r"^(sales|revenue|price)$", re.I),
+    )
     ID_NAMES = re.compile(r"^(id|uuid|index|email|phone|name)$|(_|^)id$|customer.?id$|order.?id$", re.I)
     LEAKAGE_NAMES = re.compile(r"closed_at|account_closed|cancell?ation_date|churn_date|after_|outcome_date", re.I)
+    IMBALANCE_SHARE = 0.2  # smallest class under 20% -> imbalanced
+    SKEW_LIMIT = 1.0
+    MIN_SKEW_UNIQUE = 10   # skew means little for binary / few-valued columns
+    MAX_CLASSES = 20       # more distinct target values = regression, no balance check
+    CONVERSION_FLAGS = {
+        "to_boolean": "boolean_like",
+        "convert_types": "numeric_as_text",
+        "parse_dates": "date_as_text",
+    }
+
+    def __init__(self, detector: ColumnHintDetector | None = None) -> None:
+        self._detector = detector or ColumnHintDetector()
 
     def profile(self, df: pd.DataFrame, dataset_name: str = "dataset") -> DatasetProfile:
         rows = len(df)
         columns = [self._column(df[c], rows) for c in df.columns]
-        target = next((str(c) for c in df.columns if self.TARGET_NAMES.match(str(c))), None)
+        target = next(
+            (str(c) for pattern in self.TARGET_NAMES for c in df.columns if pattern.match(str(c))), None
+        )
+        balance = self._target_balance(df, target)
         return DatasetProfile(
             dataset_name=dataset_name,
             rows=rows,
@@ -75,6 +114,8 @@ class ProfilingService:
             duplicate_rows=int(df.duplicated().sum()),
             missing_cells=int(df.isna().sum().sum()),
             target_guess=target,
+            target_balance=balance,
+            imbalanced_target=bool(balance) and min(balance.values()) < self.IMBALANCE_SHARE,
             columns=columns,
         )
 
@@ -102,14 +143,16 @@ class ProfilingService:
                 key: round(float(value), 4)
                 for key, value in {
                     "min": non_null.min(), "max": non_null.max(), "mean": non_null.mean(),
-                    "median": non_null.median(), "std": non_null.std(),
+                    "median": non_null.median(), "std": non_null.std(), "skew": non_null.skew(),
                 }.items()
                 if pd.notna(value)
             }
         if kind in ("categorical", "boolean"):
             profile.top_values = {str(k): int(v) for k, v in non_null.value_counts().head(5).items()}
 
-        profile.flags = self._flags(name, kind, unique, profile.missing_pct)
+        profile.hints = self._detector.detect(series)
+        effective_pct = round(100 * profile.effective_missing / rows, 1) if rows else 0.0
+        profile.flags = self._flags(name, unique, effective_pct, profile)
         return profile
 
     def _kind(self, series: pd.Series) -> ColumnKind:
@@ -125,7 +168,7 @@ class ProfilingService:
         unique = non_null.nunique()
         return "categorical" if unique <= 20 or unique / len(non_null) <= 0.5 else "text"
 
-    def _flags(self, name: str, kind: ColumnKind, unique: int, missing_pct: float) -> list[str]:
+    def _flags(self, name: str, unique: int, missing_pct: float, profile: ColumnProfile) -> list[str]:
         flags = []
         if self.ID_NAMES.search(name):
             flags.append("identifier")
@@ -135,7 +178,30 @@ class ProfilingService:
             flags.append("constant")
         if missing_pct >= 50:
             flags.append("high_missing")
+
+        hints = profile.hints
+        if hints.placeholder_count:
+            flags.append("missing_tokens")
+        if hints.whitespace_values:
+            flags.append("whitespace_issues")
+        if hints.typo_variants:
+            flags.append("category_variants")
+        if hints.rare_categories >= 2:
+            flags.append("rare_categories")
+        if hints.conversion:
+            flags.append(self.CONVERSION_FLAGS[hints.conversion.tool])
+        if profile.kind == "numeric" and unique > self.MIN_SKEW_UNIQUE and abs(profile.stats.get("skew", 0)) > self.SKEW_LIMIT:
+            flags.append("skewed")
         return flags
+
+    def _target_balance(self, df: pd.DataFrame, target: str | None) -> dict[str, float] | None:
+        """Class shares of a classification target (None for regression / no target)."""
+        if target is None:
+            return None
+        values = df[target].dropna()
+        if values.empty or values.nunique() > self.MAX_CLASSES:
+            return None
+        return {str(k): round(float(v), 4) for k, v in values.value_counts(normalize=True).items()}
 
 
 # ----------------------------------------------------------------------
@@ -146,16 +212,21 @@ if __name__ == "__main__":
 
     data = pd.DataFrame(
         {
-            "customer_id": [1, 2, 2, 3, 4, 5],
-            "plan": ["basic", "pro", "pro", None, "basic", "pro"],
-            "months": [12, 30, 30, None, 5, 8],
-            "signup_date": ["2025-01-03", "2025-02-11", "2025-02-11", "2025-03-09", None, "2025-04-20"],
-            "churn_date": [None, "2025-06-01", "2025-06-01", None, None, None],
-            "churned": [0, 1, 1, 0, 0, 1],
+            "customer_id": [1, 2, 2, 3, 4, 5, 6, 7],
+            "plan": ["basic", "pro", "pro", "N/A", "basic ", "pro", "Basic", "bsic"],
+            "months": [12, 30, 30, None, 5, 8, 200, 3],
+            "price": ["$10", "$30", "$30", "$12", "-", "$8", "$9", "$11"],
+            "autopay": ["Y", "N", "N", "Y", "Y", None, "N", "Y"],
+            "signup_date": ["2025-01-03", "2025-02-11", "2025-02-11", "2025-03-09", None, "2025-04-20",
+                            "2025-05-01", "2025-05-09"],
+            "churn_date": [None, "2025-06-01", "2025-06-01", None, None, None, None, None],
+            "churned": [0, 1, 1, 0, 0, 0, 0, 0],
         }
     )
     profile = ProfilingService().profile(data, "customers.csv")
 
     print(json.dumps(profile.to_card(), indent=2))
-    months = next(c for c in profile.columns if c.name == "months")
-    print("\nmonths detail:", months.model_dump())
+    for name in ("plan", "price", "autopay"):
+        column = next(c for c in profile.columns if c.name == name)
+        print(f"\n{name} hints:", column.hints.model_dump(exclude_defaults=True),
+              "| effective missing:", column.effective_missing)
