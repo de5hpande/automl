@@ -209,7 +209,8 @@ A blank value (`KEY=`) means "not set" (falls back to the default).
 | — | `streamlit_app.py`: temporary test UI over HTTP + SSE (gitignored) | ✅ local only |
 | 9a | Cleaning tools Batch 1: `standardize_missing`, `normalize_text`, `convert_types`, `drop_columns`, `rename_columns`; `text_mask()` helper (text tools touch only real strings); `convert_types` parses only well-formed numbers (bad grouping like `10,5` is reported, never guessed), `decimal_separator` `.`/`,`, optional k/m/b `scale_suffixes` | ✅ |
 | 9b | Cleaning tools Batch 2: `fix_category_typos` (rapidfuzz OSA edit distance, edits allowed by word length, numbers must match, most frequent spelling wins, `keep_separate`), `map_values` (bool/number type tidy), `group_rare_categories`; helpers `text_key()`, `category_columns()`; data-change proposals carry `tool_details` | ✅ |
-| 9c+ | Batch 3 tools, then profiling flags & smarter planner (Batch 4) — see section 13 | ⏳ |
+| 9c | Cleaning tools Batch 3: `parse_dates` (day/month order decided once per column; mixed orders refused), `to_boolean`, `drop_missing` (columns >50% / rows with any missing by default; warns above 30% rows lost), `filter_rows` (structured conditions only, never code; missing values never match a comparison), `add_missing_indicator`; shared `OnError`, `cell_key()`, `raise_conversion_error()` | ✅ |
+| 9d | Batch 4: profiling flags & smarter cleaning planner — see section 13 | ⏳ |
 | next | See sections 10 and 13 | ⏳ |
 
 ## 10. Known follow-ups / next ideas
@@ -273,7 +274,7 @@ Two layers, so no information from the test data leaks into training:
 | ✅ done | `drop_duplicates`, `fill_missing` (Step 3) |
 | 1 ✅ | `standardize_missing` (`" "`, `N/A`, `null`, `-`, `?` → missing), `normalize_text` (trim, collapse spaces, case), `convert_types` (`"1,234"`, `"$50"`, `"45%"` → numbers; report failures), `drop_columns`, `rename_columns` (snake_case) |
 | 2 ✅ | `fix_category_typos` (normalize → `rapidfuzz` grouping, most frequent value wins → optional LLM for synonyms like `NYC`/`New York` → editable mapping approved by the user), `map_values`, `group_rare_categories` |
-| 3 | `parse_dates`, `to_boolean`, `drop_missing` (threshold), `filter_rows` (impossible values), `add_missing_indicator` |
+| 3 ✅ | `parse_dates`, `to_boolean`, `drop_missing` (threshold), `filter_rows` (impossible values), `add_missing_indicator` |
 | 4 | Profiling flags: `missing_tokens`, `whitespace_issues`, `category_variants`, `numeric_as_text`, `date_as_text`, `rare_categories`, `skewed`, `imbalanced_target`; `RuleCleaningPlanner` builds the plan from them (standardize missing → normalize text → fix typos → convert types → fill missing → drop duplicates) |
 
 ### Layer 2 — preprocessing recipe steps (Phase 2)

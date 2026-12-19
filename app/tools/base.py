@@ -13,7 +13,7 @@ import inspect
 import unicodedata
 from abc import ABC, abstractmethod
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import pandas as pd
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -139,6 +139,26 @@ def is_date_like(series: pd.Series) -> bool:
     if not sample.str.contains(r"\d{1,4}[-/.]\d{1,2}", regex=True).mean() > 0.9:
         return False
     return pd.to_datetime(sample, errors="coerce", format="mixed").notna().mean() > 0.9
+
+
+OnError = Literal["fail", "set_missing"]  # shared by tools that convert values
+
+
+def cell_key(value: Any, exact: bool = False) -> str:
+    """Text used to match a cell against words: 1.0 -> '1', True -> 'true' (case/spaces ignored unless exact)."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value) if exact else text_key(str(value))
+
+
+def raise_conversion_error(tool: str, column: str, target: str, values: pd.Series) -> None:
+    """Stop with a clear message and up to 5 example values that could not be converted."""
+    examples = sorted({str(v) for v in values})[:5]
+    raise ToolError(
+        f"{len(values)} value(s) in '{column}' can't become {target}, e.g. {examples}. "
+        "Fix them first, or use on_error='set_missing'.",
+        details={"tool": tool, "column": column, "failed": len(values), "examples": examples},
+    )
 
 
 def text_mask(series: pd.Series) -> pd.Series:

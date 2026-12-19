@@ -1,12 +1,13 @@
 """Tool: replace values using an explicit mapping, e.g. Y/Yes/1 -> True, NYC -> New York."""
 
+from functools import partial
 from typing import Any, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import ToolError
-from app.tools.base import BaseDataTool, ToolCategory, ToolResult, text_key
+from app.tools.base import BaseDataTool, ToolCategory, ToolResult, cell_key
 from app.tools.registry import register_tool
 
 
@@ -47,7 +48,7 @@ class MapValuesTool(BaseDataTool):
 
     def run(self, df: pd.DataFrame, args: MapValuesArgs) -> ToolResult:
         self.require_columns(df, args.columns)
-        key = self._key_function(args.exact_match)
+        key = partial(cell_key, exact=args.exact_match)  # 1.0 -> '1', so numeric 1/0 columns match too
 
         lookup: dict[str, Any] = {}
         for item in args.mapping:
@@ -79,17 +80,6 @@ class MapValuesTool(BaseDataTool):
         if cleared:
             summary += f"; {cleared} unmatched value(s) set to missing"
         return ToolResult(summary=summary, df=df, details={"columns": report})
-
-    @staticmethod
-    def _key_function(exact: bool):
-        """Turn any cell value into the text used for matching (1.0 -> '1', so numeric 1/0 columns work)."""
-
-        def as_text(value: Any) -> str:
-            if isinstance(value, float) and value.is_integer():
-                value = int(value)
-            return str(value) if exact else text_key(str(value))
-
-        return as_text
 
     @staticmethod
     def _tidy_type(out: pd.Series) -> pd.Series:

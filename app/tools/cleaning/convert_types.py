@@ -7,11 +7,10 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import ToolError
-from app.tools.base import BaseDataTool, ToolCategory, ToolResult
+from app.tools.base import BaseDataTool, OnError, ToolCategory, ToolResult, raise_conversion_error
 from app.tools.registry import register_tool
 
 Target = Literal["number", "integer", "text", "category"]
-OnError = Literal["fail", "set_missing"]
 
 Decimal = Literal[".", ","]
 
@@ -76,12 +75,7 @@ class ConvertTypesTool(BaseDataTool):
             after, failed = self._convert(before, args)
 
             if failed.any() and args.on_error == "fail":
-                examples = sorted({str(v) for v in before[failed]})[:5]
-                raise ToolError(
-                    f"{int(failed.sum())} value(s) in '{column}' can't become {args.to}, e.g. {examples}. "
-                    "Fix them first, or use on_error='set_missing'.",
-                    details={"column": column, "failed": int(failed.sum()), "examples": examples},
-                )
+                raise_conversion_error(self.name, column, args.to, before[failed])
 
             df[column] = after
             report[column] = {"from": str(before.dtype), "to": str(after.dtype), "set_missing": int(failed.sum())}
