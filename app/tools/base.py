@@ -140,6 +140,15 @@ def is_date_like(series: pd.Series) -> bool:
     return pd.to_datetime(sample, errors="coerce", format="mixed").notna().mean() > 0.9
 
 
+def text_mask(series: pd.Series) -> pd.Series:
+    """True where the value is a real string.
+
+    Columns read from CSV can mix strings with numbers or NaN, so text tools touch
+    only actual strings and never turn 5 into "5" by accident.
+    """
+    return series.map(lambda value: isinstance(value, str))
+
+
 # ----------------------------------------------------------------------
 # Manual check:  python app/tools/base.py
 # ----------------------------------------------------------------------

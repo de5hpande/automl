@@ -203,7 +203,8 @@ A blank value (`KEY=`) means "not set" (falls back to the default).
 | 8c | FastAPI SSE API (`app/api/`) + `SessionRunner` (state checks → 409/404/400 before streaming), `X-Internal-Token` | ✅ |
 | 8d | Sandbox: `$DATA_FILE` (fixes LLM guessing the file name), per-run temporary packages from an allow-list | ✅ |
 | — | `streamlit_app.py`: temporary test UI over HTTP + SSE (gitignored) | ✅ local only |
-| 9 | Cleaning tools Batch 1–3 + profiling flags & smarter planner (Batch 4) — see section 13 | ⏳ |
+| 9a | Cleaning tools Batch 1: `standardize_missing`, `normalize_text`, `convert_types`, `drop_columns`, `rename_columns`; `text_mask()` helper (text tools touch only real strings); `convert_types` parses only well-formed numbers (bad grouping like `10,5` is reported, never guessed), `decimal_separator` `.`/`,`, optional k/m/b `scale_suffixes` | ✅ |
+| 9b+ | Batch 2–3 tools, then profiling flags & smarter planner (Batch 4) — see section 13 | ⏳ |
 | next | See sections 10 and 13 | ⏳ |
 
 ## 10. Known follow-ups / next ideas
@@ -261,8 +262,8 @@ Two layers, so no information from the test data leaks into training:
 
 | Batch | Tools |
 |---|---|
-| ✅ done | `drop_duplicates`, `fill_missing` |
-| 1 | `standardize_missing` (`" "`, `N/A`, `null`, `-`, `?` → missing), `normalize_text` (trim, collapse spaces, case), `convert_types` (`"1,234"`, `"$50"`, `"45%"` → numbers; report failures), `drop_columns`, `rename_columns` (snake_case) |
+| ✅ done | `drop_duplicates`, `fill_missing` (Step 3) |
+| 1 ✅ | `standardize_missing` (`" "`, `N/A`, `null`, `-`, `?` → missing), `normalize_text` (trim, collapse spaces, case), `convert_types` (`"1,234"`, `"$50"`, `"45%"` → numbers; report failures), `drop_columns`, `rename_columns` (snake_case) |
 | 2 | `fix_category_typos` (normalize → `rapidfuzz` grouping, most frequent value wins → optional LLM for synonyms like `NYC`/`New York` → editable mapping approved by the user), `map_values`, `group_rare_categories` |
 | 3 | `parse_dates`, `to_boolean`, `drop_missing` (threshold), `filter_rows` (impossible values), `add_missing_indicator` |
 | 4 | Profiling flags: `missing_tokens`, `whitespace_issues`, `category_variants`, `numeric_as_text`, `date_as_text`, `rare_categories`, `skewed`, `imbalanced_target`; `RuleCleaningPlanner` builds the plan from them (standardize missing → normalize text → fix typos → convert types → fill missing → drop duplicates) |
