@@ -145,6 +145,7 @@ class SessionNodes:
                 "before": {"rows": len(df), "columns": len(df.columns)},
                 "after": {"rows": len(result.df), "columns": len(result.df.columns)},
                 "preview": preview_rows(result.df),
+                "tool_details": result.details.get("steps", []),  # per-tool details, e.g. the typo merges
             }
         return None
 

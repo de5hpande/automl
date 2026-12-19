@@ -10,6 +10,7 @@ so every tool behaves the same way for the executor.
 """
 
 import inspect
+import unicodedata
 from abc import ABC, abstractmethod
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -147,6 +148,28 @@ def text_mask(series: pd.Series) -> pd.Series:
     only actual strings and never turn 5 into "5" by accident.
     """
     return series.map(lambda value: isinstance(value, str))
+
+
+def text_key(value: str) -> str:
+    """Comparison key for text: unicode-normalized, case-folded, single spaces.
+
+    ' DELHI', 'delhi' and 'Delhi\u00a0' all give 'delhi'.
+    """
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def category_columns(df: pd.DataFrame, max_distinct: int = 200) -> list[str]:
+    """Text columns that look like categories: few distinct values, each repeated.
+
+    IDs and free text (almost every value unique) are left out.
+    """
+    found = []
+    for column in df.columns:
+        values = df[column][text_mask(df[column])]
+        distinct = values.nunique()
+        if 0 < distinct <= max_distinct and distinct <= 0.5 * len(values):
+            found.append(column)
+    return found
 
 
 # ----------------------------------------------------------------------
