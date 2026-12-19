@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     sandbox_backend: str = Field(default="instabox", description="Which SandboxBackend to use.")
     sandbox_machine_name: str = Field(default="automl-sandbox", description="Name of the reused sandbox VM.")
     sandbox_timeout_seconds: int = Field(default=120, description="Max run time per code execution.")
+    sandbox_allowed_packages: list[str] = Field(
+        default=["seaborn", "scipy", "scikit-learn", "statsmodels", "wordcloud"],
+        description="Extra pip packages generated code may install for one run (removed after the run).",
+    )
     instabox_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("AI_INSTABOX_API_KEY", "INSTABOX_API_KEY"),

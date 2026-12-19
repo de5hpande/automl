@@ -1,13 +1,15 @@
 """SandboxBackend contract shared by every backend.
 
-Contract for `run(code, input_files)`:
-    - input files are placed in $INPUT_DIR (e.g. $INPUT_DIR/data.csv)
+Contract for `run(code, input_files, timeout, packages)`:
+    - input files are placed in $INPUT_DIR; $DATA_FILE points to $INPUT_DIR/data.csv
+    - `packages` are installed for THIS run only and removed with it
     - the code runs with Python; files it writes to $OUTPUT_DIR are returned
     - a non-zero exit code is a normal result (not an exception)
     - infrastructure problems (network, auth, machine) raise SandboxError
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
@@ -37,6 +39,14 @@ class SandboxResult(BaseModel):
 class SandboxBackend(ABC):
     """Runs Python code in an isolated environment."""
 
+    DATA_FILE = "data.csv"   # name the dataset gets inside $INPUT_DIR
+
     @abstractmethod
-    def run(self, code: str, input_files: dict[str, bytes] | None = None, timeout: int = 120) -> SandboxResult:
-        """Run `code` with `input_files` available in $INPUT_DIR."""
+    def run(
+        self,
+        code: str,
+        input_files: dict[str, bytes] | None = None,
+        timeout: int = 120,
+        packages: Sequence[str] = (),
+    ) -> SandboxResult:
+        """Run `code` with `input_files` in $INPUT_DIR and `packages` installed for this run only."""

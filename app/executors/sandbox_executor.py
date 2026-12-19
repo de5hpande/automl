@@ -2,9 +2,11 @@
 
 import base64
 import io
+import re
 
 import pandas as pd
 
+from app.core.config import get_settings
 from app.core.exceptions import CannotHandleError
 from app.events.emitter import EventEmitter
 from app.executors.base import BaseExecutor
@@ -29,6 +31,8 @@ class SandboxExecutor(BaseExecutor):
         timeout:             Seconds allowed per run.
         max_attempts:        2 = one repair attempt with the error fed back.
         auto_run_transforms: Run transform code without approval (tests/demos only).
+        allowed_packages:    Extra pip packages code may install for one run
+                             (default: settings.sandbox_allowed_packages).
     """
 
     tier = "sandbox"
@@ -41,12 +45,15 @@ class SandboxExecutor(BaseExecutor):
         timeout: int = 120,
         max_attempts: int = 2,
         auto_run_transforms: bool = False,
+        allowed_packages: list[str] | None = None,
     ) -> None:
         self._generator = generator
         self._backend = backend
         self._timeout = timeout
         self._max_attempts = max_attempts
         self._auto_run_transforms = auto_run_transforms
+        packages = allowed_packages if allowed_packages is not None else get_settings().sandbox_allowed_packages
+        self._allowed = {_normalize(p) for p in packages}
 
     def execute(
         self,
@@ -66,6 +73,11 @@ class SandboxExecutor(BaseExecutor):
 
             if not draft.can_answer:
                 raise CannotHandleError(f"Code can't do this: {draft.explanation}")
+
+            blocked = [p for p in draft.packages if _normalize(p) not in self._allowed]
+            if blocked:  # not run; the LLM gets the reason on the next attempt
+                error = f"Package(s) not allowed: {', '.join(blocked)}. Use only: {', '.join(sorted(self._allowed))}"
+                continue
 
             if draft.kind == "transform" and not self._auto_run_transforms:
                 return self._pending_approval(draft)
@@ -90,9 +102,15 @@ class SandboxExecutor(BaseExecutor):
             SandboxCodeError: the code failed or timed out.
         """
         emitter.code_run(draft.code, parent_id=parent_id)
-        with emitter.step("Running code in sandbox", parent_id=parent_id) as step:
+        title = "Running code in sandbox"
+        if draft.packages:
+            title += f" (temporary install: {', '.join(draft.packages)})"
+        with emitter.step(title, parent_id=parent_id) as step:
             result = self._backend.run(
-                draft.code, {"data.csv": request.df.to_csv(index=False).encode()}, timeout=self._timeout
+                draft.code,
+                {SandboxBackend.DATA_FILE: request.df.to_csv(index=False).encode()},
+                timeout=self._timeout,
+                packages=draft.packages,
             )
             step.set_result(exit_code=result.exit_code)
             if not result.ok:
@@ -145,6 +163,11 @@ class SandboxExecutor(BaseExecutor):
         return pd.read_csv(io.BytesIO(files[self.RESULT_FILE]))
 
 
+def _normalize(package: str) -> str:
+    """pip treats 'Scikit_Learn' and 'scikit-learn' as the same package."""
+    return re.sub(r"[-_.]+", "-", package.strip().lower())
+
+
 # ----------------------------------------------------------------------
 # Manual check:  python app/executors/sandbox_executor.py
 #   Part 1 runs offline (fake generator + fake backend).
@@ -173,7 +196,7 @@ if __name__ == "__main__":
     class FakeBackend(SandboxBackend):
         """Pretends to run code: 'fail' in the code -> error, else canned outputs."""
 
-        def run(self, code, input_files=None, timeout=120):
+        def run(self, code, input_files=None, timeout=120, packages=()):
             if "fail" in code:
                 return SandboxResult(exit_code=1, stderr="Traceback ...\nNameError: name 'x' is not defined")
             return SandboxResult(
@@ -208,6 +231,19 @@ if __name__ == "__main__":
         ),
         "average months (first try fails -> repaired)",
     )
+    run(
+        SandboxExecutor(
+            FakeGenerator(
+                [
+                    CodeDraft(can_answer=True, kind="answer", code="print()", explanation="x", packages=["requests"]),
+                    CodeDraft(can_answer=True, kind="chart", code="plot()", explanation="Seaborn chart", packages=["seaborn"]),
+                ]
+            ),
+            backend,
+            allowed_packages=["seaborn"],
+        ),
+        "blocked package (requests) -> repaired with an allowed one (seaborn)",
+    )
     draft = CodeDraft(can_answer=True, kind="transform", code="transform()", explanation="Double months")
     executor = SandboxExecutor(FakeGenerator([draft]), backend)
     pending = run(executor, "double the months")
@@ -241,7 +277,11 @@ if __name__ == "__main__":
         ],
         LLMTierRouter(tools=tool_registry.list_tools()),
     )
-    for query in ("plot a histogram of months", "add a column with months squared"):
+    for query in (
+        "plot a histogram of months",
+        "plot a seaborn boxplot of months by plan",
+        "add a column with months squared",
+    ):
         print(f"\n>>> {query}")
         result = chain.run(ExecutionRequest(query=query, df=data), emitter)
         print("Result:", result.tier, "|", result.summary, "| needs_approval:", result.needs_approval)

@@ -1,197 +1,292 @@
 # AutoML AI — Project Context
 
-> Living document. Each step/decision is added here once finalized.
-> Status tags: ✅ Finalized · 📝 Draft (understood, awaiting confirmation) · ❓ Open question
+> Living document: the single place to understand what is built, why, and what's next.
+> Update it whenever a step or decision is finalized.
+> Status tags: ✅ Finalized / built · 📝 Draft · ❓ Open question
 
 ---
 
-## 1. Product overview 📝
+## 1. Product overview ✅
 
 An AI data-scientist app (UI reference: "Megagon" prototype at
 `C:\Users\rishabh\Downloads\megagon-frontend-v9\megagon-frontend` — static, all ML simulated).
 
-User uploads a CSV → an AI agent processes it step by step → each step's progress is
-**streamed live to the UI as "thinking/execution steps"** (like modern AI chat UIs showing
-reasoning and tool calls in real time).
+The user uploads a CSV → an AI agent profiles it, proposes cleaning, and answers chat requests.
+Every step is **streamed live to the UI as "thinking / execution steps"** (like AI chat apps
+showing their reasoning and tool calls in real time). Changes to the data always wait for the
+user's approval.
 
-## 2. Tech stack 📝
-
-### Architecture — 3 separate services ✅
+## 2. Architecture & tech stack ✅
 
 ```
-React UI  ⇄  Node.js backend (gateway / user-level)  ⇄  Python AI backend (all AI work)
+React UI  ⇄  Node.js gateway (users, auth, projects)  ⇄  Python AI backend (all AI work)
+              REST + SSE proxy                            FastAPI, REST + SSE
 ```
 
 | Service | Responsibility |
 |---|---|
-| **React frontend** | UI modeled on the Megagon prototype; renders live step stream, chat, plots |
-| **Node.js backend** | User-level concerns + gateway: auth, users, projects/sessions, file upload handling, forwarding requests and streams to/from the AI backend. (Exact scope to be discussed later.) |
-| **Python AI backend** | Everything AI: LangChain + LangGraph agent, data cleaning, feature engineering, NL→SQL, sandbox execution, plots, (later) training/evaluation |
+| **React frontend** | Megagon-style UI: renders the live step stream, chat, cards, tables, charts, approval panels |
+| **Node.js gateway** | User-level concerns: auth, users, projects ↔ session ids, forwarding uploads/requests and proxying the SSE stream. The browser never calls the AI backend directly |
+| **Python AI backend** (this repo) | Everything AI: LangGraph workflow, cleaning, NL→SQL, sandbox code, profiling, (later) training |
 
 | Item | Choice |
 |---|---|
-| AI orchestration | LangChain + LangGraph (**Python**) ✅ |
-| Node ⇄ Python communication | ❓ REST + SSE proxy / gRPC / message queue |
-| Streaming to UI | ❓ SSE vs WebSocket |
-| Database (persistent) | **PostgreSQL** ✅ (sessions, metadata, history — later) |
-| Temp DB for SQL tier | **DuckDB** ✅ in-memory, per request (NL→SQL on the current DataFrame) |
-| Sandbox | **InstaBox** ✅ (instabox.sh cloud VM, free tier) behind `SandboxBackend` adapter; local Docker (`llm-sandbox`) possible later |
-| LLM provider | **OpenAI** ✅ default, via LangChain `init_chat_model` (switchable by config) |
+| AI orchestration | LangChain + LangGraph (Python) ✅ |
+| HTTP API | FastAPI ✅ (`app/api/`) |
+| Node ⇄ Python | REST + SSE ✅; gateway authenticates itself with the `X-Internal-Token` header ✅ |
+| Streaming to UI | SSE ✅ (FastAPI `format_sse_event`; the gateway proxies the stream) |
+| LLM | OpenAI ✅ via LangChain `init_chat_model` (model from `AI_LLM_MODEL`, currently `gpt-4.1-mini`); switchable by config |
+| Persistent DB | PostgreSQL ✅ on AWS RDS — LangGraph checkpointer (chat history, graph state, pending approvals) |
+| Temp DB for SQL tier | DuckDB ✅ in memory, per request |
+| Dataset versions | Parquet files ✅ `data/sessions/<session_id>/vN.parquet` (S3 later via `DatasetStore`) |
+| Sandbox | InstaBox ✅ (instabox.sh cloud VM, free tier) behind the `SandboxBackend` adapter; local Docker possible later |
+| Charts | Sandbox charts = PNG images (base64 in `chart` events); SQL answers = `table` events. Chart JSON for React (e.g. Recharts) not built yet |
 
-## 3. Phase 1 — Data cleaning, feature engineering & analysis 📝
-
-Triggered when a CSV is uploaded. The user can also chat freely in this phase:
-ask questions about the data, request plots/diagrams for analysis, request cleaning or
-feature-engineering changes.
-
-### 3-tier execution with fallback
-
-Every request (automatic or user-asked) is routed through these tiers in order:
-
-1. **Tool execution (first choice)**
-   Predefined deterministic tools: e.g. drop duplicates, fill missing values, fix dtypes,
-   encode categoricals, create derived features, standard plots.
-   Fast, safe, predictable.
-2. **Database via NL → SQL (fallback 1)**
-   If no tool can handle it: the CSV is loaded into a DB table, the LLM converts the
-   natural-language request into SQL and executes it.
-3. **Sandbox (fallback 2 — open-ended)**
-   If neither tools nor SQL can do it: the LLM writes code and executes it in an isolated
-   sandbox (custom transforms, complex analysis/plots).
-
-### Live step streaming
-Every node/tool/tier transition emits an event to the UI
-(e.g. "Reading file → Profiling columns → Running tool: fill_missing → Falling back to SQL → Done").
-
-## 3a. Python AI backend — structure & patterns 📝
-
-Principles: OOP, SOLID, clean + commented + readable code, easy to add/remove features.
-Use LangChain/LangGraph wherever possible; outside SDKs only where they lack support.
+## 3. How a request flows ✅
 
 ```
-automl_ai/            (repo root = Python AI backend root)
-app/
-  main.py            FastAPI app factory
-  core/              config, DI container, logging, exceptions
-  api/               routes (datasets, chat, approvals, health), schemas, SSE
-  events/            UI step-event types + EventEmitter (single event contract)
-  llm/               LLMFactory (init_chat_model), prompts
-  graphs/            BaseGraph, GraphRegistry, data_prep/ (state, graph, routing, nodes/)
-  executors/         BaseExecutor, ExecutorChain, tool / sql / sandbox executors
-  tools/             BaseDataTool (LangChain BaseTool), @register_tool registry,
-                     cleaning/, features/, analysis/  (1 file = 1 tool)
-  services/          dataset, profiling, chart services (no LangGraph inside)
-  infrastructure/    storage/, database/, sandbox/, checkpoint/  (swappable adapters)
-tests/               mirrors app/
+Upload:  POST /upload → ingest (save v1) → profile (profile card) → plan_cleaning
+            → review ⏸ interrupt (cleaning plan: approve / reject / edit) → apply (save v2)
+Chat:    POST /chat → respond: ExecutorChain (LLM router picks tier → tools → sql → sandbox)
+            ├─ read-only answer / chart → reply at once
+            └─ data change → review ⏸ (approve / reject / edit) → apply (new version)
+Resume:  POST /approve {"action": ...} → the paused run continues from `review`
+```
+
+### 3-tier execution (Chain of Responsibility) ✅
+1. **Tools** — deterministic registered tools (`drop_duplicates`, `fill_missing`). LLM picks tools + args (`bind_tools`).
+2. **SQL** — LLM writes one DuckDB `SELECT` (validated by `SqlGuard`); `answer` → table, `transform` → new dataset.
+3. **Sandbox** — LLM writes a Python script, run on InstaBox; `answer` (stdout), `chart` (PNG), `transform` (`result.csv`).
+
+Routing (option C, 2026-12-18): an LLM `TierRouter` picks the STARTING tier (`RouteDecision{tier, reason}`);
+if a tier raises `CannotHandleError` the chain falls **forward only** (tools → sql → sandbox).
+SQL and sandbox each get **1 repair attempt** with the previous error fed back.
+
+### Human-in-the-loop approval policy ✅ (2026-12-18)
+| Request type | Approval? |
+|---|---|
+| Question / answer, plot / analysis (read-only) | No |
+| Data change via tools or SQL | Yes — computed on a copy, saved as a *proposed* version, preview shown, approve to make it current |
+| Data change via sandbox | Yes — the **code** is approved (or edited) BEFORE it runs |
+| Initial cleaning plan after upload | Yes — steps can be unticked / their args edited |
+
+Executors never mutate data; only the graph's `apply` node changes the current version.
+
+## 4. Code structure (as built) ✅
+
+Principles: OOP, SOLID, clean + commented code, easy to add/remove features; LangChain/LangGraph
+wherever possible, outside SDKs only where they lack support (DuckDB, InstaBox, psycopg).
+
+```
+automl_ai/                      repo root = Python AI backend
+├── app/
+│   ├── core/                   config (Settings, AI_ env prefix), logger, exceptions (AppError tree)
+│   ├── events/                 StepEvent model, sinks (List/Print), EventEmitter (step() context manager)
+│   ├── tools/                  BaseDataTool, ToolResult, registry (@register_tool + discover()), is_date_like
+│   │   └── cleaning/           drop_duplicates, fill_missing        (1 file = 1 tool)
+│   ├── executors/              models (ExecutionRequest/Result), chain, tier_router, tool_planner,
+│   │                           tool_executor, sql_guard/generator/executor, code_generator, sandbox_executor
+│   ├── llm/                    factory (LLMFactory), prompts/ (routing, tool_planning, sql, sandbox)
+│   ├── services/               profiling_service (DatasetProfile), cleaning_planner (RuleCleaningPlanner)
+│   ├── infrastructure/         swappable adapters
+│   │   ├── database/           duckdb_session, postgres (create_pool)
+│   │   ├── checkpoint/         create_checkpointer (PostgresSaver / InMemorySaver)
+│   │   ├── storage/            DatasetStore, LocalDatasetStore (Parquet versions)
+│   │   └── sandbox/            SandboxBackend, InstaBoxBackend, factory
+│   ├── graph/                  LangGraph: state, nodes, builder, deps (GraphDeps), streaming
+│   │                           (StreamWriterSink), runner (SessionRunner: graph → event stream, no HTTP)
+│   └── api/                    FastAPI: main (create_app, lifespan, error→HTTP), routes/ (health, sessions),
+│                               sse, uploads, security (X-Internal-Token), schemas
+├── streamlit_app.py            TEMPORARY test UI (gitignored, not part of the product)
+├── context.md, README.md, pyproject.toml, requirements.txt (-e .), .env.example
+└── data/                       runtime files (gitignored): sessions/, uploads/, demo outputs
 ```
 
 | Need | Pattern |
 |---|---|
-| Add/remove tools | Registry + auto-discovery (`@register_tool`) |
+| Add / remove tools | Registry + auto-discovery (`@register_tool`) — drop a file in `tools/<category>/` |
 | Tools → SQL → Sandbox fallback | Chain of Responsibility (`ExecutorChain`) |
-| LLM provider swap | Factory |
-| Storage / DB / sandbox swap | Adapter + abstract base (DIP) |
-| New phases | Template Method (`BaseGraph`) + GraphRegistry |
-| UI step stream | Event Emitter, single schema `{type, step_id, title, status, payload, timestamp}` |
-| Wiring | DI container |
+| Router / planner / SQL / code generation | Strategy (LLM version in production, keyword/fake versions for offline tests) |
+| LLM, checkpointer, sandbox creation | Factory |
+| Storage / DB / sandbox swap | Adapter + abstract base (Dependency Inversion) |
+| Graph dependencies | `GraphDeps` dataclass injected into `SessionNodes` (tests swap fakes) |
+| UI step stream | Event Emitter → sink; one schema `{type, step_id, parent_id, title, status, payload, timestamp}` |
 
-LangGraph features: StateGraph, `interrupt()` + `Command(resume)` for approval gates,
-checkpointer for session persistence, `get_stream_writer()` + stream modes
-`custom/messages/updates` for live steps.
+## 5. API contract (for the Node gateway / React) ✅
 
-Phase 1 graph:
-- Upload path: ingest → profile → plan_cleaning → await_approval (interrupt) → apply_plan → respond
-- Chat path: classify_intent → execute_request (ExecutorChain) → respond
+All session routes need header `X-Internal-Token: <AI_API_TOKEN>` (check is off while `AI_API_TOKEN` is empty — dev only).
+`session_id` is chosen by the gateway: `^[A-Za-z0-9_-]{1,64}$`.
 
-Event types (draft): step_started, step_completed, tool_call, fallback, sql_query,
-code_run, card (profile / cleaning_plan), approval_required, chart, table,
-message_delta, error, done.
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/health` | — | `{"status": "ok"}` (no token) |
+| POST | `/sessions/{id}/upload` | multipart `file` (.csv, ≤ `AI_MAX_UPLOAD_MB`) | SSE |
+| POST | `/sessions/{id}/chat` | `{"message": "..."}` | SSE |
+| POST | `/sessions/{id}/approve` | `{"action": "approve"\|"reject"\|"edit", "steps"?, "code"?, "feedback"?}` | SSE |
+| GET | `/sessions/{id}` | — | `{status, dataset_name, dataset, history, profile, pending, messages[]}` |
+| GET | `/sessions/{id}/dataset?limit=50` | — | `{version, row_count, columns, rows}` |
+| DELETE | `/sessions/{id}` | — | 204 |
 
-Proposed defaults (pending confirmation): FastAPI, REST + SSE (Node proxies stream),
-DuckDB for NL→SQL, chart JSON rendered in React, Pydantic models everywhere.
+**SSE stream:** each message is `event: <type>` + `data: <StepEvent JSON>`. Types:
+`step_started`, `step_progress`, `step_completed` (payload has `duration_ms`), `step_failed`, `routing`,
+`fallback`, `tool_call`, `sql_query`, `code_run`, `card` (kinds `profile`, `cleaning_plan`, `dataset_version`),
+`table`, `chart`, `approval_required`, `error`. Every stream ends with
+`event: done` → `{result: completed|failed, status: idle|waiting_approval, pending, dataset, message}`.
 
-## 3b. Build progress (step by step)
+**Errors before streaming** (JSON `{code, message, details}`): 400 bad file, 401 bad token, 404 unknown session,
+409 `approval_pending` / `no_dataset` / `nothing_to_approve`, 422 invalid body.
 
-Repo: https://github.com/de5hpande/automl — `main` (stable), `dev` (active work; commit here).
+**Edit payloads:** cleaning plan → `"steps": [{"name": "drop_duplicates", "args": {}}, ...]`;
+sandbox code → `"code": "<edited script>"`. Data changes from tools/SQL can only be approved or rejected.
 
-Conventions: each module has a simple `if __name__ == "__main__":` check (no CLI args);
-activate the venv and run from repo root `automl_ai/` with `python app/.../file.py`.
-Project is installed in editable mode (`uv pip install -r requirements.txt` → `-e .`), deps live in `pyproject.toml`.
-Never name a module after a stdlib module (e.g. logging.py, types.py) — it breaks direct runs.
+## 6. Key implementation rules ✅
+
+- **Graph:** DataFrames never go into state (only `DatasetVersion` refs). `review` has no side effects before
+  `interrupt()` (a paused node re-runs from its top on resume). Only approved versions enter `history`;
+  approved data changes are labelled with their summary.
+- **Storage split:** chat history + graph state + pending approvals → PostgreSQL; dataset versions → Parquet;
+  per-request SQL → DuckDB in memory; uploaded CSVs → `data/uploads/<session_id>/`.
+- **Tools:** the LLM only picks tool name + args (validated by the tool's Pydantic `args_schema`); tools run on
+  a copy and return `ToolResult(summary, df | None, details)`. Tool limits must be written in the tool's
+  `description` (the LLM reads it), e.g. fill_missing is whole-column, skips date columns unless named.
+- **Cleaning plan:** `RuleCleaningPlanner` — drop duplicates; fill missing in normal columns; never auto-fills
+  identifier / possible-leakage / high-missing / date columns (listed as notes instead).
+- **SQL safety:** DuckDB with external access off + config locked; `SqlGuard` allows exactly one `SELECT`.
+- **Sandbox data:** the dataset is always `$DATA_FILE` (= `$INPUT_DIR/data.csv`); code must not build the path
+  from the dataset name. Outputs go to `$OUTPUT_DIR` (PNG charts, `result.csv` for transforms).
+- **Sandbox packages:** base venv on the VM has pandas, numpy, matplotlib. Code may list extra `packages`, only
+  from `AI_SANDBOX_ALLOWED_PACKAGES` (default seaborn, scipy, scikit-learn, statsmodels, wordcloud); others are
+  rejected and the repair attempt is told why. Allowed ones are installed per run into `runs/<id>/libs`
+  (pip dry-run → only missing pinned versions, `--no-deps`, `PYTHONPATH`), so the base venv never changes and
+  the libs are deleted with the run folder (pip's download cache stays on the VM).
+- **InstaBox:** free plan = 1 machine → `AI_SANDBOX_MACHINE_NAME` = the existing machine's name. `exec` accepts a
+  name but the files API needs the machine ID, resolved once in `_ensure_ready()`.
+- **Naming:** never name a module after a stdlib module or a package (`logging.py`, `types.py`, `instabox.py`,
+  `streamlit.py`) — it shadows the real one.
+
+## 7. Configuration (`.env`, never committed) ✅
+
+| Variable | Purpose |
+|---|---|
+| `AI_APP_NAME`, `AI_ENVIRONMENT`, `AI_LOG_LEVEL`, `AI_DATA_DIR` | App basics; data folder (default `./data`) |
+| `AI_LLM_PROVIDER`, `AI_LLM_MODEL`, `AI_LLM_TEMPERATURE`, `OPENAI_API_KEY` | LLM |
+| `AI_CHECKPOINTER` (`postgres`\|`memory`), `DATABASE_URL` / `AI_DATABASE_URL` | Chat history / graph state |
+| `AI_SANDBOX_BACKEND`, `AI_SANDBOX_MACHINE_NAME`, `AI_SANDBOX_TIMEOUT_SECONDS`, `AI_SANDBOX_ALLOWED_PACKAGES`, `INSTABOX_API_KEY` | Sandbox |
+| `AI_API_HOST`, `AI_API_PORT`, `AI_API_TOKEN`, `AI_MAX_UPLOAD_MB` | HTTP API |
+
+A blank value (`KEY=`) means "not set" (falls back to the default).
+
+## 8. Working conventions ✅
+
+- Repo: https://github.com/de5hpande/automl — `main` (stable), `dev` (active work).
+- Build step by step; each module has a simple `if __name__ == "__main__":` check (no CLI args).
+- Run from the repo root with the venv active: `python app/.../file.py`. Project is installed editable
+  (`uv pip install -r requirements.txt` → `-e .`); dependencies live in `pyproject.toml`.
+- Run the API: `python app/api/main.py` → http://127.0.0.1:8000/docs.
+  Test UI: `python streamlit_app.py` (second terminal) → http://localhost:8501.
+
+## 9. Build progress
 
 | Step | What | Status |
 |---|---|---|
-| 1 | Skeleton + `core/` (config, logging, exceptions) | ✅ Done |
-| 2 | `events/` (StepEvent types, sinks, EventEmitter with `step()` context manager) | ✅ Done |
-| 3 | `tools/`: BaseDataTool, ToolResult, ToolRegistry (`@register_tool` + `discover()`), cleaning tools `drop_duplicates`, `fill_missing` | ✅ Done |
-| 4 | `executors/`: BaseExecutor, ExecutorChain, TierRouter (Sequential / Keyword), ToolPlanner (Keyword), ToolExecutor; `routing` event | ✅ Done |
-| 5a | `llm/`: LLMFactory (LangChain `init_chat_model`, OpenAI default); LLM settings in config (`AI_LLM_MODEL`, `OPENAI_API_KEY`) | ✅ Done |
-| 5b | SQL tier: DuckDBSession (in-memory, external access off + config locked), SqlGuard (single SELECT via DuckDB parser), LLMSqlGenerator (prompt + structured output `SqlDraft{can_answer, kind, sql, explanation}`), SqlExecutor (1 repair retry; `answer` → table preview, `transform` → new dataset version) | ✅ Done |
+| 1 | Skeleton + `core/` (config, logging, exceptions) | ✅ |
+| 2 | `events/` (StepEvent types, sinks, EventEmitter with `step()` context manager) | ✅ |
+| 3 | `tools/`: BaseDataTool, ToolResult, ToolRegistry (`@register_tool` + `discover()`), `drop_duplicates`, `fill_missing` | ✅ |
+| 4 | `executors/`: BaseExecutor, ExecutorChain, TierRouter (Sequential / Keyword), KeywordToolPlanner, ToolExecutor; `routing` event | ✅ |
+| 5a | `llm/`: LLMFactory (`init_chat_model`, OpenAI default); LLM settings | ✅ |
+| 5b | SQL tier: DuckDBSession, SqlGuard, LLMSqlGenerator (`SqlDraft{can_answer, kind, sql, explanation}`), SqlExecutor (1 repair retry) | ✅ |
+| 6 | LLMTierRouter + LLMToolPlanner (`bind_tools`); `data_summary()` (names/types/missing only, no values); DuckDB hints in SQL prompt | ✅ |
+| 7 | Sandbox tier: `SandboxBackend`, `InstaBoxBackend` (one reused VM, per-run folders), `LLMCodeGenerator` (`CodeDraft`), `SandboxExecutor` (repair retry, PNG chart events, transforms wait for approval → `run_draft()`) | ✅ |
+| 8a | PostgreSQL pool + `create_checkpointer()` (PostgresSaver), `DatasetStore`/`LocalDatasetStore` (Parquet versions), `ProfilingService` | ✅ |
+| 8b | LangGraph session graph `app/graph/` (state, nodes, `review` interrupt, apply), `RuleCleaningPlanner`, `StaticToolPlanner`, `StreamWriterSink`, `GraphDeps` | ✅ |
+| 8b+ | Fixes: `fill_missing` skips date columns unless named (refuses `auto` on a named date column); shared `is_date_like()`; approved versions labelled with their summary | ✅ |
+| 8c | FastAPI SSE API (`app/api/`) + `SessionRunner` (state checks → 409/404/400 before streaming), `X-Internal-Token` | ✅ |
+| 8d | Sandbox: `$DATA_FILE` (fixes LLM guessing the file name), per-run temporary packages from an allow-list | ✅ |
+| — | `streamlit_app.py`: temporary test UI over HTTP + SSE (gitignored) | ✅ local only |
+| 9 | Cleaning tools Batch 1–3 + profiling flags & smarter planner (Batch 4) — see section 13 | ⏳ |
+| next | See sections 10 and 13 | ⏳ |
 
-Human-in-the-loop approval policy (✅ finalized 2026-12-18) — implemented in the LangGraph layer
-with `interrupt()` + `Command(resume=...)` + checkpointer:
+## 10. Known follow-ups / next ideas
 
-| Request type | Approval? |
+- `DELETE /sessions/{id}` leaves the original upload in `data/uploads/<id>/` (one-line fix).
+- Read-only answers reply with a short summary ("Query returned 3 row(s)"); add an LLM-written reply streamed
+  with `message_delta`.
+- Rejected tool/SQL proposals leave their Parquet file on disk (version numbers can skip); add cleanup.
+- Sandbox prompt: the LLM sometimes copies the indented `DATA_FILE` line → `IndentationError` (fixed by the repair
+  attempt); reformat that prompt line.
+- More tools and the Phase 2 preprocessing recipe: planned in section 13. Standard plots still to plan.
+- Chart JSON for React instead of / besides PNG images.
+- Security before deploying: rotate the RDS password, restrict the RDS security group, set `AI_API_TOKEN`,
+  keep port 8000 on a private network.
+- Node gateway contract doc (auth, session ids, SSE proxying).
+- Phase 2: target selection, model training & comparison. Phase 3: evaluation, predictions, explanations.
+
+## 11. Open questions ❓
+
+1. Where uploaded CSVs live long-term — shared storage (local disk / S3 / MinIO) for gateway + AI backend?
+2. Long jobs (training in Phase 2) — keep SSE requests open, or add a job queue (e.g. Redis) + status polling?
+3. Chart format for React — keep PNG images, or add chart JSON (e.g. Recharts / Vega-Lite specs)?
+
+## 12. Decision log
+
+| Date | Decision |
 |---|---|
-| Question / answer (read-only) | No |
-| Plot / analysis (read-only) | No |
-| Data change via tools or SQL | Yes — compute on a copy, show before/after preview, approve before saving |
-| Data change via sandbox (LLM-written code) | Yes — approve plan + code BEFORE running |
-| Initial cleaning plan after upload | Yes |
+| 2026-12-18 | Phase 1 = three-tier execution (tools → NL→SQL → sandbox) with live step streaming |
+| 2026-12-18 | AI backend is a separate Python service (LangChain/LangGraph); Node.js is the gateway |
+| 2026-12-18 | LLM provider: OpenAI by default via `init_chat_model` |
+| 2026-12-18 | PostgreSQL for persistence; DuckDB in memory for the SQL tier |
+| 2026-12-18 | Tier routing option C: LLM picks the starting tier, fall forward only |
+| 2026-12-18 | Approval policy (section 3) using LangGraph `interrupt()` + `Command(resume)` + checkpointer |
+| 2026-12-18 | Sandbox: InstaBox behind the `SandboxBackend` adapter (Docker not installed locally) |
+| 2026-12-18 | PostgreSQL hosted on AWS RDS; LangGraph `PostgresSaver` stores chat history + graph state |
+| 2026-12-18 | Dataset versions as Parquet files; only version refs in graph state |
+| 2026-12-18 | HTTP API = FastAPI + SSE; gateway authenticates with `X-Internal-Token` |
+| 2026-12-19 | Sandbox loads data only via `$DATA_FILE`; extra libraries allowed only from an allow-list, installed per run and removed after |
+| 2026-12-19 | Temporary Streamlit test UI, kept out of git |
+| 2026-12-19 | Two-layer data preparation: cleaning tools change the dataset (Phase 1); encoding/scaling/outlier caps/resampling are a preprocessing recipe fitted on the training split only (Phase 2) |
+| 2026-12-19 | Category typos: normalize → `rapidfuzz` grouping → optional LLM for synonyms → user approves the mapping |
 
-Users can approve, reject, or EDIT (e.g. change tool args) — the graph resumes with the edits.
-Executors never mutate data: they return a proposed new version in `ExecutionResult.df`;
-only the graph saves it after approval.
+## 13. Data preparation plan (decided 2026-12-19)
 
-| 6 | LLMTierRouter (structured output) + LLMToolPlanner (`bind_tools`, fills args); `ExecutionRequest.data_summary()` (column names/types/missing only, no values) passed to router/planner; DuckDB hints in SQL prompt; "Fixing SQL" step shows previous error | ✅ Done |
+Two layers, so no information from the test data leaks into training:
 
-| 7 | Sandbox tier: `SandboxBackend` + `InstaBoxBackend` (reuses ONE VM, venv with pandas/numpy/matplotlib under /data/home/automl, per-run folder input/ → output/), `create_sandbox_backend()` factory, `LLMCodeGenerator` (`CodeDraft{can_answer, kind: answer/chart/transform, code}`), `SandboxExecutor` (1 repair retry; charts → PNG chart events; transform → `needs_approval=True`, run later via `run_draft()`) | ✅ Done |
-| 8a | Persistence + profiling: PostgreSQL pool (`create_pool`), `create_checkpointer()` (LangGraph `PostgresSaver` = chat history + graph state per `thread_id`; `memory` for tests), `DatasetStore` + `LocalDatasetStore` (versioned Parquet `data/sessions/<id>/vN.parquet`, only the `DatasetVersion` ref goes in graph state), `ProfilingService` (`DatasetProfile` card: kinds, missing, stats, flags identifier/possible_leakage/constant/high_missing, target guess) | ✅ Done |
-| 8b | Phase 1 LangGraph graph `app/graph/`: `SessionState` (messages + dataset ref + history + profile + pending), nodes ingest → profile → plan_cleaning / respond → `review` (`interrupt()`; resume with `{"action": approve/reject/edit}`) → apply; `RuleCleaningPlanner` (profile → tool steps + notes), `StaticToolPlanner` (runs approved steps exactly), `StreamWriterSink` (events → `stream_mode="custom"`), `GraphDeps` + `create_default_deps()` | ✅ Done |
-| 8c | FastAPI SSE API `app/api/`: `POST /sessions/{id}/upload` (multipart CSV), `/chat`, `/approve` (ReviewDecision) stream SSE (`event: <StepEvent type>` + final `event: done {result, status, pending, dataset, message}`); `GET /sessions/{id}`, `GET /sessions/{id}/dataset`, `DELETE /sessions/{id}`, `GET /health`. `SessionRunner` (`app/graph/runner.py`, no HTTP) runs the graph and checks state before streaming (409 approval_pending / no_dataset / nothing_to_approve, 404 not found, 400 bad file). Gateway auth: `X-Internal-Token` = `AI_API_TOKEN` (empty = off, dev only) | ✅ Done |
-
-Run the API: `python app/api/main.py` → http://127.0.0.1:8000/docs. The browser never calls it directly; the Node gateway does.
-
-Graph rules: DataFrames never go into state (only `DatasetVersion` refs); `review` has no side effects
-before `interrupt()` (a paused node re-runs from its top on resume); tools/SQL data changes are saved
-as a *proposed* version before review and promoted on approve; sandbox transforms run only after approval.
-
-Storage split: chat history + graph state + pending approvals → **PostgreSQL** (AWS RDS, `DATABASE_URL`);
-dataset versions → Parquet files (S3 later via `DatasetStore`); per-request SQL → DuckDB in memory.
-
-InstaBox notes: free plan = 1 machine total → set `AI_SANDBOX_MACHINE_NAME` to the existing
-machine's name. `machines.exec` accepts a name, but the files API needs the machine ID, so the
-backend resolves name → ID once in `_ensure_ready()`.
-
-Keyword router/planner remain as offline/testing stand-ins. Tool descriptions are what the
-LLM reads to pick tools, so tool limits (e.g. fill_missing is whole-column, not per-group)
-must be stated in the tool's `description`.
-
-Tier routing (✅ finalized 2026-12-18 — option C): a TierRouter (LLM in production,
-structured output `RouteDecision{tier, reason}`) picks the STARTING tier; if that tier raises
-CannotHandleError the chain falls FORWARD only (tools → sql → sandbox), never back.
-Keyword-based router/planner are temporary stand-ins until the LLM step.
-
-Tool design notes: the LLM only picks tool name + args (validated by the tool's Pydantic
-`args_schema`, exposed via `to_llm_schema()` for `bind_tools`); the executor passes the
-DataFrame in. Tools run on a copy and return `ToolResult(summary, df | None, details)`.
-
-## 4. Later phases (to be defined)
-- Phase 2: Goal/target selection, model training & comparison
-- Phase 3: Evaluation, predictions, explanations
-
-## 5. Open questions ❓
-1. Sandbox — E2B (hosted) or self-hosted Docker? (Python is now natural since the AI backend is Python.)
-7. Node ⇄ Python communication — REST + SSE proxy, gRPC, or a queue (e.g. Redis) for long jobs?
-8. Where uploaded CSVs live — shared storage (local disk / S3 / MinIO) both services can read?
-2. Database — PostgreSQL or DuckDB?
-3. LLM provider?
-4. Streaming — SSE or WebSocket?
-5. Human approval gates before applying cleaning changes (like the prototype)?
-6. Plots — chart JSON rendered in React (e.g. Recharts) or images from the sandbox?
-
-## 6. Decision log
-| Date | Decision | Status |
+| | Layer 1: cleaning tools (Phase 1) | Layer 2: preprocessing recipe (Phase 2) |
 |---|---|---|
-| 2026-12-18 | Overall architecture + Phase 1 three-tier fallback (tools → NL2SQL → sandbox) captured | 📝 Draft |
-| 2026-12-18 | AI backend is a separate **Python** service (LangChain/LangGraph Python); Node.js is a separate gateway/user-level backend | ✅ Finalized |
+| Purpose | Fix errors in the data | Prepare data for a specific model |
+| Applied to | Whole dataset → new Parquet version | Fitted on the **training split only**, reused on test + predictions |
+| Lives in | `app/tools/` (registry, approval as today) | `app/preprocessing/` (one class per step, registry) |
+| Saved as | Dataset version | Part of the model file (sklearn / imblearn `Pipeline`) |
+
+### Layer 1 — cleaning tools (build order)
+
+| Batch | Tools |
+|---|---|
+| ✅ done | `drop_duplicates`, `fill_missing` |
+| 1 | `standardize_missing` (`" "`, `N/A`, `null`, `-`, `?` → missing), `normalize_text` (trim, collapse spaces, case), `convert_types` (`"1,234"`, `"$50"`, `"45%"` → numbers; report failures), `drop_columns`, `rename_columns` (snake_case) |
+| 2 | `fix_category_typos` (normalize → `rapidfuzz` grouping, most frequent value wins → optional LLM for synonyms like `NYC`/`New York` → editable mapping approved by the user), `map_values`, `group_rare_categories` |
+| 3 | `parse_dates`, `to_boolean`, `drop_missing` (threshold), `filter_rows` (impossible values), `add_missing_indicator` |
+| 4 | Profiling flags: `missing_tokens`, `whitespace_issues`, `category_variants`, `numeric_as_text`, `date_as_text`, `rare_categories`, `skewed`, `imbalanced_target`; `RuleCleaningPlanner` builds the plan from them (standardize missing → normalize text → fix typos → convert types → fill missing → drop duplicates) |
+
+### Layer 2 — preprocessing recipe steps (Phase 2)
+
+- **Encoding:** `one_hot` (low cardinality, `handle_unknown="ignore"`), `ordinal` (user confirms order),
+  `target_encode` (sklearn `TargetEncoder`, cross-fitted), `frequency_encode`, `rare_grouping`.
+- **Scaling:** `standard_scaler`, `minmax_scaler`, `robust_scaler`; skipped automatically for tree models.
+- **Distribution:** `power_transform` (Yeo-Johnson) / `log_transform`, `log_target` (regression, inverted on
+  predict), `binning`.
+- **Outliers:** impossible values → Layer 1 `filter_rows`; extreme but real → `cap_outliers` (IQR/percentile bounds
+  from train); optional `outlier_flag` (IsolationForest).
+- **Imbalance:** detect class ratio (flag worse than 80/20); stratified split; `class_weight="balanced"` by default;
+  SMOTE / random over / under-sampling (`imbalanced-learn`) on training folds only; threshold tuning; metrics F1,
+  PR-AUC, balanced accuracy.
+- **Feature engineering:** `date_parts`, `text_features` (length, word count, TF-IDF), LLM-suggested ratio /
+  interaction features (user approves).
+- **Feature selection & leakage:** `drop_high_correlation` (>0.95), `variance_threshold`, `mutual_info_select`,
+  single-feature leakage check (builds on `possible_leakage`).
+- **Splitting:** stratified random, time-based (dates), group split (same customer/ID on one side).
+- **Imputation at train time:** `simple_imputer`, `knn_imputer`.
+
+Components: `RecipePlanner` (rules first, LLM later; reads profile + model type) proposes a recipe → user approves
+or edits (same `review` interrupt) → `RecipeBuilder` turns it into a `ColumnTransformer` + `Pipeline`.
+New libraries: `scikit-learn`, `imbalanced-learn`, `rapidfuzz` (no `category_encoders`).
+In Phase 1, asking for e.g. "one-hot of city" only shows a sandbox preview, never a saved version.

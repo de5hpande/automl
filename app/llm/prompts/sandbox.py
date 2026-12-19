@@ -5,9 +5,12 @@ from langchain_core.prompts import ChatPromptTemplate
 SANDBOX_SYSTEM = """You write a short Python script to fulfil a data request. Return a structured answer.
 
 Environment:
-- The dataset is a CSV at os.path.join(os.environ["INPUT_DIR"], "data.csv"). Load it with pandas.
+- Load the dataset ONLY with: df = pd.read_csv(os.environ["DATA_FILE"])
+  (never build the path from the dataset's name - the file inside the sandbox has a fixed name).
 - Save every output file into os.environ["OUTPUT_DIR"].
-- Available: Python standard library, pandas, numpy, matplotlib. No pip install, no internet.
+- Always available: Python standard library, pandas, numpy, matplotlib.
+- Extra packages you MAY use: {allowed_packages}. List each one you import in `packages`
+  (pip name, e.g. "scikit-learn"); it is installed for this run only. No other packages, no internet.
 
 Rules by kind:
 - kind="answer": compute the answer and print it to stdout, short and readable

@@ -15,6 +15,7 @@ package when this file is run directly.)
 """
 
 import shlex
+from collections.abc import Sequence
 from uuid import uuid4
 
 from instabox import Client, InstaboxError, NotFoundError
@@ -55,7 +56,9 @@ class InstaBoxBackend(SandboxBackend):
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-    def run(self, code: str, input_files: dict[str, bytes] | None = None, timeout: int = 120) -> SandboxResult:
+    def run(
+        self, code: str, input_files: dict[str, bytes] | None = None, timeout: int = 120, packages: Sequence[str] = ()
+    ) -> SandboxResult:
         self._ensure_ready()
         run_dir = f"{self.ROOT}/runs/{uuid4().hex[:12]}"
         try:
@@ -63,11 +66,23 @@ class InstaBoxBackend(SandboxBackend):
                 self._client.files.write(self._machine, f"{run_dir}/input/{name}", data)
             self._client.files.write(self._machine, f"{run_dir}/main.py", code)
 
+            env = {
+                "INPUT_DIR": f"{run_dir}/input",
+                "DATA_FILE": f"{run_dir}/input/{self.DATA_FILE}",
+                "OUTPUT_DIR": f"{run_dir}/output",
+                "MPLBACKEND": "Agg",
+            }
+            if packages:
+                failed = self._install_run_packages(run_dir, packages)
+                if failed is not None:
+                    return failed            # shown to the LLM on the repair attempt
+                env["PYTHONPATH"] = f"{run_dir}/libs"   # only this run sees them
+
             result = self._client.machines.exec(
                 self._machine,
                 f"mkdir -p output && {shlex.quote(self._python)} main.py",
                 cwd=run_dir,
-                env={"INPUT_DIR": f"{run_dir}/input", "OUTPUT_DIR": f"{run_dir}/output", "MPLBACKEND": "Agg"},
+                env=env,
                 timeout=min(timeout, self.MAX_TIMEOUT),
             )
             return SandboxResult(
@@ -80,7 +95,36 @@ class InstaBoxBackend(SandboxBackend):
         except InstaboxError as exc:
             raise SandboxError(f"InstaBox call failed: {exc}") from exc
         finally:
-            self._cleanup(run_dir)
+            self._cleanup(run_dir)           # also deletes libs/ -> temporary packages are gone
+
+    def _install_run_packages(self, run_dir: str, packages: Sequence[str]) -> SandboxResult | None:
+        """Install `packages` into <run_dir>/libs for this run only.
+
+        1. Dry run against the base venv: pip reports only what is MISSING
+           (pandas/numpy already there are not reinstalled).
+        2. Install exactly those pinned versions into libs/ with --no-deps.
+        The base venv is never changed; libs/ is deleted with the run folder.
+
+        Returns None on success, or a failed SandboxResult with pip's error.
+        """
+        pip = f"{self.ROOT}/venv/bin/pip"
+        wanted = " ".join(shlex.quote(p) for p in packages)
+        script = (
+            "set -e\n"
+            f"{pip} install --quiet --disable-pip-version-check --dry-run --report report.json {wanted}\n"
+            f"NEEDED=$({shlex.quote(self._python)} -c \"import json; r = json.load(open('report.json')); "
+            "print(' '.join(i['metadata']['name'] + '==' + i['metadata']['version'] for i in r['install']))\")\n"
+            f'if [ -n "$NEEDED" ]; then {pip} install --quiet --disable-pip-version-check --no-deps --target libs $NEEDED; fi\n'
+        )
+        logger.info("Installing %s for one sandbox run", ", ".join(packages))
+        result = self._client.machines.exec(self._machine, ["bash", "-c", script], cwd=run_dir, timeout=self.MAX_TIMEOUT)
+        if result.exit_code == 0:
+            return None
+        return SandboxResult(
+            stderr=f"Installing {', '.join(packages)} failed:\n{result.stderr[-2000:]}",
+            exit_code=result.exit_code,
+            timed_out=result.timed_out,
+        )
 
     # ------------------------------------------------------------------
     # Machine setup (runs once per process)
@@ -188,3 +232,10 @@ df.assign(months_x2=df["months"] * 2).to_csv(os.path.join(os.environ["OUTPUT_DIR
     print("\nFailing code check:")
     bad = backend.run("raise ValueError('boom')")
     print("exit code :", bad.exit_code, "| stderr tail:", bad.stderr.strip().splitlines()[-1])
+
+    print("\nTemporary package check (seaborn for one run only):")
+    probe = "import seaborn; print('seaborn', seaborn.__version__, 'from', seaborn.__file__)"
+    with_pkg = backend.run(probe, packages=["seaborn"])
+    print("with packages   :", with_pkg.stdout.strip() or with_pkg.stderr.strip()[-300:])
+    without = backend.run(probe)
+    print("next run, none  :", without.stderr.strip().splitlines()[-1] if without.stderr.strip() else without.stdout.strip())

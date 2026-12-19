@@ -62,3 +62,10 @@ logs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Temporary local test UI (not part of the product)
+streamlit_app.py
+symbols_valid_meta.csv
+# Local test datasets
+symbols_valid_meta.csv
+context.md
