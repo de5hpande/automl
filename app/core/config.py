@@ -90,6 +90,10 @@ class Settings(BaseSettings):
         description="Shared secret the gateway sends as X-Internal-Token. Empty = no check (local dev only).",
     )
     max_upload_mb: int = Field(default=100, description="Largest CSV accepted, in MB.")
+    upload_url_host_suffix: str = Field(
+        default=".amazonaws.com",
+        description="upload-from-url only downloads from hosts ending with this (the S3 bucket).",
+    )
 
     @property
     def is_dev(self) -> bool:

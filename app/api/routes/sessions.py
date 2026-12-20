@@ -1,4 +1,4 @@
-"""Session endpoints: upload, chat, approve (streamed), plus read and delete."""
+"""Session endpoints: upload (file or download link), chat, approve (streamed), plus read and delete."""
 
 from pathlib import Path as FilePath
 from typing import Annotated
@@ -6,10 +6,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
-from app.api.schemas import ChatRequest
+from app.api.schemas import ChatRequest, UrlUploadRequest
 from app.api.security import verify_token
 from app.api.sse import sse_response
-from app.api.uploads import save_upload
+from app.api.uploads import download_upload, save_upload
 from app.core.config import get_settings
 from app.graph.runner import SessionRunner
 from app.graph.state import ReviewDecision
@@ -34,6 +34,15 @@ def upload(session_id: SessionId, runner: Runner, file: Annotated[UploadFile, Fi
     runner.ensure_can_upload(session_id)
     path = save_upload(file, session_id, get_settings())
     name = FilePath(file.filename or path.name).name
+    return sse_response(runner.upload(session_id, path, name))
+
+
+@router.post("/{session_id}/upload-from-url", response_class=StreamingResponse)
+def upload_from_url(session_id: SessionId, body: UrlUploadRequest, runner: Runner) -> StreamingResponse:
+    """Same as /upload, but the CSV comes from a short-lived download link (S3, from the gateway)."""
+    runner.ensure_can_upload(session_id)
+    path = download_upload(body.url, body.file_name, session_id, get_settings())
+    name = FilePath(body.file_name).name
     return sse_response(runner.upload(session_id, path, name))
 
 
