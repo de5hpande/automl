@@ -120,3 +120,9 @@ if __name__ == "__main__":
 
     fallback = CannotHandleError("No tool can do this")
     print("CannotHandleError is an ExecutorError:", isinstance(fallback, ExecutorError))
+
+
+class PreprocessingError(AppError):
+    """Preparing data for a model failed."""
+
+    code = "preprocessing_error"

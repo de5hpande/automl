@@ -13,7 +13,13 @@ tools would change, from ColumnHintDetector) and flags:
     rare_categories   - 2+ categories under 1% of rows
     boolean_like / numeric_as_text / date_as_text - text that is really true-false / numbers / dates
     skewed            - numeric column with |skew| > 1
-Dataset level: target class balance and an imbalanced_target flag.
+    outliers          - numeric values outside the IQR fences (count in `outliers`)
+    near_constant     - one value in 99.5%+ of rows
+    whole_number      - decimal column whose values are all whole (100.0 -> 100)
+    not_applicable    - missing exactly for some values of another column (see `missing_when`)
+    redundant         - repeats an earlier column in 99%+ of rows (see `same_as`)
+Dataset level: target class balance, an imbalanced_target flag and dataset_type
+(modeling = has a target, reference = a lookup list with one ID per row, general).
 """
 
 import re
@@ -40,6 +46,9 @@ class ColumnProfile(BaseModel):
     top_values: dict[str, int] = Field(default_factory=dict)    # categorical: most frequent values
     flags: list[str] = Field(default_factory=list)
     hints: ColumnHints = Field(default_factory=ColumnHints)
+    outliers: int = 0                                  # numeric: values outside the IQR fences
+    missing_when: dict[str, list[str]] | None = None   # e.g. {"Listing Exchange": ["A", "N", "P", "Z"]}
+    same_as: str | None = None                         # an earlier column with (almost) the same values
 
     @property
     def effective_missing(self) -> int:
@@ -56,6 +65,7 @@ class DatasetProfile(BaseModel):
     target_guess: str | None
     target_balance: dict[str, float] | None = None  # class shares, classification targets only
     imbalanced_target: bool = False
+    dataset_type: Literal["modeling", "reference", "general"] = "general"
     columns: list[ColumnProfile]
 
     def to_card(self) -> dict[str, Any]:
@@ -69,8 +79,12 @@ class DatasetProfile(BaseModel):
             "target_guess": self.target_guess,
             "target_balance": self.target_balance,
             "imbalanced_target": self.imbalanced_target,
+            "dataset_type": self.dataset_type,
             "column_summary": [
-                {"name": c.name, "kind": c.kind, "missing": c.missing, "unique": c.unique, "flags": c.flags}
+                {
+                    "name": c.name, "kind": c.kind, "missing": c.missing, "unique": c.unique, "flags": c.flags,
+                    "outliers": c.outliers, "missing_when": c.missing_when, "same_as": c.same_as,
+                }
                 for c in self.columns
             ],
         }
@@ -91,6 +105,12 @@ class ProfilingService:
     SKEW_LIMIT = 1.0
     MIN_SKEW_UNIQUE = 10   # skew means little for binary / few-valued columns
     MAX_CLASSES = 20       # more distinct target values = regression, no balance check
+    OUTLIER_IQR = 1.5            # Tukey's rule: outside Q1 - 1.5*IQR .. Q3 + 1.5*IQR
+    NEAR_CONSTANT_SHARE = 0.995  # one value in 99.5%+ of rows
+    REDUNDANT_SHARE = 0.99       # same value as another column in 99%+ of rows
+    MAX_GROUP_VALUES = 20        # only small categories can "explain" missing values
+    MIN_PATTERN_ROWS = 30        # fewer missing rows than this can match a category by chance
+    RELATION_SAMPLE = 5_000      # column-vs-column comparison runs on at most this many rows
     CONVERSION_FLAGS = {
         "to_boolean": "boolean_like",
         "convert_types": "numeric_as_text",
@@ -103,6 +123,7 @@ class ProfilingService:
     def profile(self, df: pd.DataFrame, dataset_name: str = "dataset") -> DatasetProfile:
         rows = len(df)
         columns = [self._column(df[c], rows) for c in df.columns]
+        self._relations(df, columns)
         target = next(
             (str(c) for pattern in self.TARGET_NAMES for c in df.columns if pattern.match(str(c))), None
         )
@@ -116,6 +137,7 @@ class ProfilingService:
             target_guess=target,
             target_balance=balance,
             imbalanced_target=bool(balance) and min(balance.values()) < self.IMBALANCE_SHARE,
+            dataset_type=self._dataset_type(target, columns),
             columns=columns,
         )
 
@@ -147,12 +169,22 @@ class ProfilingService:
                 }.items()
                 if pd.notna(value)
             }
+            if unique > self.MIN_SKEW_UNIQUE:  # 0/1 or few-valued columns have no real outliers
+                profile.outliers = self._outliers(non_null)
         if kind in ("categorical", "boolean"):
             profile.top_values = {str(k): int(v) for k, v in non_null.value_counts().head(5).items()}
 
         profile.hints = self._detector.detect(series)
         effective_pct = round(100 * profile.effective_missing / rows, 1) if rows else 0.0
         profile.flags = self._flags(name, unique, effective_pct, profile)
+        if kind == "text" and unique == rows and "identifier" not in profile.flags:  # e.g. Symbol
+            profile.flags.append("identifier")
+        if unique > 1 and non_null.value_counts(normalize=True).iloc[0] >= self.NEAR_CONSTANT_SHARE:
+            profile.flags.append("near_constant")
+        if pd.api.types.is_float_dtype(series) and not non_null.empty and (non_null % 1 == 0).all():
+            profile.flags.append("whole_number")
+        if profile.outliers:
+            profile.flags.append("outliers")
         return profile
 
     def _kind(self, series: pd.Series) -> ColumnKind:
@@ -202,6 +234,68 @@ class ProfilingService:
         if values.empty or values.nunique() > self.MAX_CLASSES:
             return None
         return {str(k): round(float(v), 4) for k, v in values.value_counts(normalize=True).items()}
+
+    # ------------------------------------------------------------------
+    # Across columns / whole dataset
+    # ------------------------------------------------------------------
+    @classmethod
+    def _outliers(cls, values: pd.Series) -> int:
+        """Values outside the IQR fences (0 when the middle half has no spread)."""
+        q1, q3 = values.quantile([0.25, 0.75])
+        iqr = q3 - q1
+        if iqr == 0:
+            return 0
+        return int(((values < q1 - cls.OUTLIER_IQR * iqr) | (values > q3 + cls.OUTLIER_IQR * iqr)).sum())
+
+    def _relations(self, df: pd.DataFrame, columns: list[ColumnProfile]) -> None:
+        """Column-vs-column checks.
+
+        not_applicable: a column is missing EXACTLY for some values of a small, complete column
+                        (Market Category is empty for every non-NASDAQ listing) -> 'not applicable', not missing.
+        redundant:      a column repeats an earlier one in 99%+ of rows (NASDAQ Symbol ~ Symbol).
+        """
+        missing = {c.name: _missing_mask(df[c.name]) for c in columns}
+        max_groups = min(self.MAX_GROUP_VALUES, len(df) // 10)  # each category needs ~10+ rows on average
+        groupers = [c.name for c in columns if 1 < c.unique <= max_groups and not missing[c.name].any()]
+        for c in columns:
+            mask = missing[c.name]
+            if mask.sum() < self.MIN_PATTERN_ROWS or mask.all():
+                continue
+            for g in groupers:  # full data: this claim must be exact
+                share = mask.groupby(df[g]).mean()
+                if share.isin([0.0, 1.0]).all():
+                    c.missing_when = {g: sorted(str(v) for v in share[share == 1.0].index)}
+                    c.flags.append("not_applicable")
+                    break
+
+        sample = df if len(df) <= self.RELATION_SAMPLE else df.sample(self.RELATION_SAMPLE, random_state=0)
+        skip = {"constant", "near_constant"}  # Y/N columns that are almost all 'N' would 'match' each other
+        for i, c in enumerate(columns):
+            if skip & set(c.flags):
+                continue
+            for earlier in columns[:i]:
+                if skip & set(earlier.flags):
+                    continue
+                both = ~missing[c.name].loc[sample.index] & ~missing[earlier.name].loc[sample.index]
+                if both.mean() < 0.5:
+                    continue
+                same = sample.loc[both, c.name].astype(str) == sample.loc[both, earlier.name].astype(str)
+                if same.mean() >= self.REDUNDANT_SHARE:
+                    c.same_as = earlier.name
+                    c.flags.append("redundant")
+                    break
+
+    @staticmethod
+    def _dataset_type(target: str | None, columns: list[ColumnProfile]) -> str:
+        """modeling = has a target; reference = no target but one ID per row (a lookup list)."""
+        if target:
+            return "modeling"
+        return "reference" if any("identifier" in c.flags for c in columns) else "general"
+
+
+def _missing_mask(series: pd.Series) -> pd.Series:
+    """Missing, or text that is only spaces (the blank placeholders standardize_missing removes)."""
+    return series.isna() | series.map(lambda v: isinstance(v, str) and not v.strip())
 
 
 # ----------------------------------------------------------------------

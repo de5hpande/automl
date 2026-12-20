@@ -133,6 +133,8 @@ if __name__ == "__main__":
         show(client.get("/health"))
         print("\nPOST upload")
         show(client.post(f"/sessions/{sid}/upload", headers=headers, files={"file": ("customers.csv", csv, "text/csv")}))
+        print("\nPOST chat 'clean it' (opens the cleaning plan card)")
+        show(client.post(f"/sessions/{sid}/chat", headers=headers, json={"message": "clean it"}))
         print("\nPOST chat while approval is pending (expect 409)")
         show(client.post(f"/sessions/{sid}/chat", headers=headers, json={"message": "hi"}))
         print("\nPOST approve")

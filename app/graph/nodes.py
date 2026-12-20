@@ -1,7 +1,9 @@
 """Graph nodes for a session.
 
-    upload: ingest -> profile -> plan_cleaning -> [review -> apply]
+    upload: ingest -> profile -> plan_cleaning (explains the gaps, offers cleaning; no card yet)
     chat:   respond -> [review -> apply]
+            respond first works out the intent: "clean it" / "yes" to the offer opens the
+            cleaning plan card, data requests go to the tiers, the rest is answered directly.
 
 Rules:
   * DataFrames never go into state: nodes load them from the DatasetStore.
@@ -10,6 +12,9 @@ Rules:
     paused node from its top when it resumes.
 """
 
+import re
+import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +24,9 @@ from langgraph.graph import END
 from langgraph.types import Command, interrupt
 
 from app.core.exceptions import AppError, DatasetError, ExecutorError
+from app.core.logger import get_logger
 from app.events.emitter import EventEmitter
+from app.events.sinks import FanOutSink, LoggingSink
 from app.executors.code_generator import CodeDraft
 from app.executors.models import ExecutionRequest, ExecutionResult
 from app.executors.tool_executor import ToolExecutor
@@ -28,8 +35,15 @@ from app.graph.deps import GraphDeps
 from app.graph.state import PendingKind, ReviewDecision, SessionState
 from app.graph.streaming import StreamWriterSink
 from app.infrastructure.storage.base import DatasetVersion
+from app.preprocessing.explain import explain_recipe
+from app.preprocessing.recipe import Recipe
+from app.services.data_brief import build_brief
+from app.services.gap_report import describe_gaps
+from app.services.intent_classifier import Intent, IntentDecision
 from app.services.profiling_service import DatasetProfile
 from app.tools.base import to_python
+
+logger = get_logger(__name__)
 
 
 class SessionNodes:
@@ -75,24 +89,111 @@ class SessionNodes:
     def profile(self, state: SessionState) -> dict[str, Any]:
         """Profile the data and show the profile card."""
         emitter = self._emitter()
+        df = self._load(state)
+        _show_first_rows(emitter, df, "of your data")
         with emitter.step("Profiling dataset") as step:
-            profile = self._deps.profiler.profile(self._load(state), state["dataset_name"])
+            profile = self._deps.profiler.profile(df, state["dataset_name"])
             step.set_result(rows=profile.rows, duplicate_rows=profile.duplicate_rows, missing_cells=profile.missing_cells)
         emitter.card("profile", profile.to_card(), title=f"Profile of {profile.dataset_name}")
-        return {"profile": profile.model_dump(mode="json")}
+        brief = build_brief(profile)
+        logger.info("data brief: %s chars (~%s tokens) for LLM prompts", f"{len(brief):,}", f"{len(brief) // 4:,}")
+        return {"profile": profile.model_dump(mode="json"), "brief": brief}
 
     def plan_cleaning(self, state: SessionState) -> dict[str, Any]:
-        """Propose a cleaning plan (needs approval) or report that the data is clean."""
+        """Explain the gaps in plain language. No approval card yet: it opens when the user
+        asks for cleaning ("clean it", or "yes" to this offer), see `_offer_plan`."""
+        emitter = self._emitter()
+        with emitter.step("Checking what needs cleaning") as step:
+            profile = DatasetProfile.model_validate(state["profile"])
+            plan = self._deps.cleaning_planner.plan(profile, self._deps.registry.names())
+            step.set_result(steps=len(plan.steps))
+        return {
+            "pending": None,
+            "cleaning_offered": bool(plan.steps),
+            "messages": [AIMessage(describe_gaps(profile, plan))],
+        }
+
+    # ------------------------------------------------------------------
+    # Chat flow
+    # ------------------------------------------------------------------
+    def respond(self, state: SessionState) -> dict[str, Any]:
+        """Work out the intent first; only data requests go through the 3-tier chain."""
+        emitter = self._emitter()
+        query = _last_user_message(state)
+        request = self._request(state, query)  # None before any upload
+        started = time.perf_counter()
+        decision = self._deps.intent_classifier.classify(
+            query,
+            request.data_summary() if request else "",
+            history=_recent_history(state),
+            cleaning_offered=bool(state.get("cleaning_offered")),
+        )
+        logger.info(
+            "intent: %s (%d ms)%s",  # ~0 ms = keyword fast path, otherwise the LLM decided
+            decision.intent.value,
+            (time.perf_counter() - started) * 1000,
+            f" | understood as: {decision.standalone_query}" if decision.standalone_query else "",
+        )
+
+        if decision.intent == Intent.CLEAN:
+            emitter.routing(decision.intent.value, "You asked to clean the data: preparing the cleaning plan")
+            return self._offer_plan(state, request)
+        if decision.intent == Intent.PREPARE:
+            emitter.routing(decision.intent.value, "You asked to prepare the data for a model")
+            return self._offer_recipe(state, request, query)
+        if decision.intent != Intent.DATA:
+            emitter.routing(decision.intent.value, "Not a data request: answered directly")
+            return {"pending": None, "messages": [AIMessage(self._chat_reply(decision, state))]}
+        if request is None:
+            return {"messages": [AIMessage("Please upload a CSV file first.")]}
+
+        standalone = decision.standalone_query.strip()
+        if standalone and standalone != query:  # follow-up resolved with the conversation
+            with emitter.step(f"Understood as: {standalone}"):
+                pass
+            query = standalone
+            request = request.model_copy(update={"query": standalone})
+
+        df = request.df
+        try:
+            result = self._deps.chain.run(request, emitter)
+        except AppError as exc:
+            emitter.error(exc.message, exc.code)
+            return {"pending": None, "messages": [AIMessage(f"Sorry, I couldn't do that: {exc.message}")]}
+
+        # The UI shows the summary; the hidden context note is what the LLM remembers next turn.
+        reply = AIMessage(result.summary, additional_kwargs={"context": _context_note(result)})
+        pending = self._proposal(state, query, df, result)
+        if pending is None:  # read-only answer or chart: nothing to approve
+            return {"pending": None, "messages": [reply]}
+
+        emitter.approval_required(pending["kind"], pending, title="Approve this change")
+        return {"pending": pending, "messages": [reply]}
+
+    HELP_TEXT = (
+        "I can:\n"
+        "- **clean** your data (missing values, typos, types, duplicates) - you approve every change\n"
+        "- **answer questions**, e.g. *average price per region*\n"
+        "- **draw charts**, e.g. *plot sales by month*\n"
+        "- **prepare data for a model**\n"
+    )
+
+    def _offer_plan(self, state: SessionState, request: ExecutionRequest | None) -> dict[str, Any]:
+        """Plan on the CURRENT data (it may have changed since upload) and show the approval card."""
+        if request is None:
+            return {"messages": [AIMessage("Please upload a CSV file first.")]}
         emitter = self._emitter()
         with emitter.step("Planning data cleaning") as step:
-            profile = DatasetProfile.model_validate(state["profile"])
+            profile = self._deps.profiler.profile(request.df, state["dataset_name"])
             plan = self._deps.cleaning_planner.plan(profile, self._deps.registry.names())
             step.set_result(steps=len(plan.steps))
 
         if not plan.steps:
-            emitter.card("cleaning_plan", plan.model_dump(), title="No cleaning needed")
-            return {"pending": None, "messages": [AIMessage("The data looks clean. Ask me anything about it.")]}
-
+            return {
+                "pending": None,
+                "cleaning_offered": False,
+                "messages": [AIMessage("Nothing left to clean - the data looks clean. Ask me anything about it.")],
+            }
         pending = {
             "kind": PendingKind.CLEANING_PLAN.value,
             "summary": f"Proposed {len(plan.steps)} cleaning step(s)",
@@ -100,33 +201,75 @@ class SessionNodes:
             "notes": plan.notes,
         }
         emitter.approval_required(pending["kind"], pending, title="Approve the cleaning plan")
-        return {"pending": pending, "messages": [AIMessage(pending["summary"] + ". Please review it.")]}
+        return {
+            "pending": pending,
+            "cleaning_offered": False,
+            "messages": [AIMessage("Here are the changes. Untick anything you don't want, then approve.")],
+        }
 
-    # ------------------------------------------------------------------
-    # Chat flow
-    # ------------------------------------------------------------------
-    def respond(self, state: SessionState) -> dict[str, Any]:
-        """Run the user's request through the 3-tier chain."""
-        if not state.get("dataset"):
+    def _offer_recipe(self, state: SessionState, request: ExecutionRequest | None, message: str) -> dict[str, Any]:
+        """Explain how each column will be prepared for a model, then ask for approval."""
+        if request is None:
             return {"messages": [AIMessage("Please upload a CSV file first.")]}
-
         emitter = self._emitter()
-        query = _last_user_message(state)
-        df = self._load(state)
-        request = ExecutionRequest(query=query, df=df, dataset_name=state["dataset_name"])
+        with emitter.step("Planning data preparation for ML") as step:
+            profile = self._deps.profiler.profile(request.df, state["dataset_name"])
+            left = self._deps.cleaning_planner.plan(profile, self._deps.registry.names()).steps
+            target = _named_column(message, request.df.columns) or profile.target_guess
+            recipe = None if left or not target else self._deps.recipe_planner.plan(profile, request.df, target)
+            step.set_result(target=target, cleaning_left=len(left))
 
-        try:
-            result = self._deps.chain.run(request, emitter)
-        except AppError as exc:
-            emitter.error(exc.message, exc.code)
-            return {"pending": None, "messages": [AIMessage(f"Sorry, I couldn't do that: {exc.message}")]}
+        if left:
+            reply = (f"Let's finish cleaning first: {len(left)} cleaning step(s) are still open. "
+                     'Say **"clean it"** to see them.')
+            return {"cleaning_offered": True, "messages": [AIMessage(reply)]}
+        if recipe is None:
+            return {"messages": [AIMessage('Which column do you want to predict? For example: "prepare to predict Price".')]}
+        pending = {
+            "kind": PendingKind.ML_RECIPE.value,
+            "summary": f"Prepare the data to predict {recipe.target} ({recipe.task})",
+            "recipe": recipe.model_dump(),
+        }
+        emitter.approval_required(pending["kind"], pending, title="Approve the ML preparation")
+        return {"pending": pending, "cleaning_offered": False, "messages": [AIMessage(explain_recipe(recipe))]}
 
-        pending = self._proposal(state, query, df, result)
-        if pending is None:  # read-only answer or chart: nothing to approve
-            return {"pending": None, "messages": [AIMessage(result.summary)]}
+    def _request(self, state: SessionState, query: str) -> ExecutionRequest | None:
+        if not state.get("dataset"):
+            return None
+        return ExecutionRequest(
+            query=query, df=self._load(state), dataset_name=state["dataset_name"], brief=state.get("brief", "")
+        )
 
-        emitter.approval_required(pending["kind"], pending, title="Approve this change")
-        return {"pending": pending, "messages": [AIMessage(result.summary)]}
+    def _chat_reply(self, decision: IntentDecision, state: SessionState) -> str:
+        """Reply to a message that isn't a data request (no tier runs)."""
+        ref = state.get("dataset")
+        about = (
+            f"You're working on **{state['dataset_name']}** (version {ref['version']})."
+            if ref
+            else "Upload a CSV file to get started."
+        )
+        match decision.intent:
+            case Intent.GREETING:
+                ask = " What would you like to do - clean it, ask a question, or see a chart?" if ref else ""
+                return f"👋 Hi! {about}{ask}"
+            case Intent.HELP:
+                return f"{self.HELP_TEXT}\n{about}"
+            case Intent.STATUS:
+                return self._status(state, about)
+            case Intent.CONCEPT:
+                return decision.reply or "Good question - could you say a bit more?"
+            case _:
+                return f"I can only help with your data. {about} Try: *show missing values per column*."
+
+    @staticmethod
+    def _status(state: SessionState, about: str) -> str:
+        """Session summary. A later step adds the 'still left' list here."""
+        lines = [about]
+        changes = [v.get("note", "") for v in state.get("history", [])[1:]]
+        lines.append("Changes so far: " + ("; ".join(changes) if changes else "none yet."))
+        if pending := state.get("pending"):
+            lines.append(f"Waiting for your approval: {pending.get('summary', '')}")
+        return "\n\n".join(lines)
 
     def _proposal(self, state: SessionState, query: str, df: pd.DataFrame, result: ExecutionResult) -> dict | None:
         """Turn a data-changing result into a pending proposal (None if read-only)."""
@@ -182,6 +325,12 @@ class SessionNodes:
             if unknown:
                 raise ValueError(f"unknown tool(s): {unknown}")
             return {**pending, "steps": decision.steps}
+        if kind == PendingKind.ML_RECIPE and decision.steps is not None:
+            recipe = Recipe.model_validate({**pending["recipe"], "steps": decision.steps})  # bad action -> error
+            known = {s["column"] for s in pending["recipe"]["steps"]}
+            if unknown := [s.column for s in recipe.steps if s.column not in known]:
+                raise ValueError(f"unknown column(s): {unknown}")
+            return {**pending, "recipe": recipe.model_dump()}
         if kind == PendingKind.SANDBOX_CODE and decision.code:
             return {**pending, "draft": {**pending["draft"], "code": decision.code}}
         raise ValueError(f"a '{kind}' proposal can't be edited this way (approve or reject it)")
@@ -191,6 +340,8 @@ class SessionNodes:
         emitter = self._emitter()
         pending = state["pending"]
         kind = pending["kind"]
+        if kind == PendingKind.ML_RECIPE:  # the prepared copy is not a dataset version
+            return self._apply_recipe(state, pending, emitter)
 
         try:
             with emitter.step(f"Applying {kind.replace('_', ' ')}") as step:
@@ -205,12 +356,36 @@ class SessionNodes:
 
         ref = version.model_dump(mode="json")
         emitter.card("dataset_version", ref, title=f"Saved version {version.version}")
+        df = self._deps.store.load(version)
+        _show_first_rows(emitter, df, f"of version {version.version}")
+        with emitter.step("Refreshing data facts") as step:  # the LLM must see the CHANGED data
+            profile = self._deps.profiler.profile(df, state["dataset_name"])
+            brief = build_brief(profile)
+            step.set_result(brief_chars=len(brief))
         return {
             "pending": None,
             "dataset": ref,
             "history": [*state.get("history", []), ref],
+            "profile": profile.model_dump(mode="json"),
+            "brief": brief,
             "messages": [AIMessage(f"Done: {summary}")],
         }
+
+    def _apply_recipe(self, state: SessionState, pending: dict, emitter: EventEmitter) -> dict[str, Any]:
+        """Fit the approved recipe (training rows only) and save the prepared copy."""
+        recipe = Recipe.model_validate(pending["recipe"])
+        try:
+            with emitter.step("Preparing data for ML") as step:
+                prepared = self._deps.recipe_builder.build(self._load(state), recipe)
+                store = self._deps.recipe_store
+                ref = store.save(state["session_id"], prepared, recipe) if store else prepared.details
+                step.set_result(summary=prepared.summary)
+        except AppError as exc:
+            emitter.error(exc.message, exc.code)
+            return {"pending": None, "messages": [AIMessage(f"Could not prepare the data: {exc.message}")]}
+        _show_first_rows(emitter, prepared.train, "of the prepared training data")
+        reply = f"Done: {prepared.summary}. Your cleaned data is unchanged. Training a model comes next."
+        return {"pending": None, "recipe": ref, "messages": [AIMessage(reply)]}
 
     def _apply(
         self, kind: str, pending: dict, state: SessionState, emitter: EventEmitter, parent_id: str
@@ -222,7 +397,10 @@ class SessionNodes:
             return version.model_copy(update={"note": pending["summary"][:200]}), pending["summary"]
 
         request = ExecutionRequest(
-            query=pending.get("query", ""), df=self._load(state), dataset_name=state["dataset_name"]
+            query=pending.get("query", ""),
+            df=self._load(state),
+            dataset_name=state["dataset_name"],
+            brief=state.get("brief", ""),
         )
         if kind == PendingKind.CLEANING_PLAN:
             calls = [ToolCall(name=s["name"], args=s.get("args") or {}) for s in pending["steps"]]
@@ -244,7 +422,8 @@ class SessionNodes:
     # ------------------------------------------------------------------
     @staticmethod
     def _emitter() -> EventEmitter:
-        return EventEmitter(StreamWriterSink())
+        """Events go to the UI stream AND the terminal log."""
+        return EventEmitter(FanOutSink(StreamWriterSink(), LoggingSink()))
 
     def _load(self, state: SessionState) -> pd.DataFrame:
         return self._deps.store.load(DatasetVersion.model_validate(state["dataset"]))
@@ -252,6 +431,60 @@ class SessionNodes:
 
 def _last_user_message(state: SessionState) -> str:
     return next((str(m.content) for m in reversed(state.get("messages", [])) if m.type == "human"), "")
+
+
+def _named_column(message: str, columns: Iterable[str]) -> str | None:
+    """The longest column name written in the message ('predict Total Sales' -> 'Total Sales')."""
+    text = message.lower()
+    named = [str(c) for c in columns if re.search(rf"(?<!\w){re.escape(str(c).lower())}(?!\w)", text)]
+    return max(named, key=len) if named else None
+
+
+PREVIEW_ROWS = 5  # rows shown after upload and after every saved change
+
+
+def _show_first_rows(emitter: EventEmitter, df: pd.DataFrame, what: str) -> None:
+    """Show the first rows as a table in the chat, so the user sees the data itself."""
+    head = df.head(PREVIEW_ROWS).copy()
+    for column in head.select_dtypes(include=["datetime", "datetimetz"]).columns:
+        dates = head[column]
+        has_time = bool((dates.dropna() != dates.dropna().dt.normalize()).any())
+        head[column] = dates.dt.strftime("%Y-%m-%d %H:%M" if has_time else "%Y-%m-%d")  # readable, display only
+    preview = preview_rows(head, n=PREVIEW_ROWS)
+    title = f"First {PREVIEW_ROWS} rows {what} ({len(df):,} rows x {df.shape[1]} columns)"
+    emitter.table(preview["columns"], preview["rows"], title=title)
+
+
+HISTORY_MESSAGES = 6  # recent messages the intent LLM sees (short-term memory)
+HISTORY_CHARS = 3000  # hard cap on the history text
+CONTEXT_ROWS = 5      # result rows remembered per answer
+
+
+def _recent_history(state: SessionState) -> str:
+    """Last few messages BEFORE the current one, oldest first. Assistant replies use their
+    hidden context note (SQL, result preview...) when they have one."""
+    lines = []
+    for m in state.get("messages", [])[:-1][-HISTORY_MESSAGES:]:
+        text = m.additional_kwargs.get("context") or str(m.content)
+        lines.append(f"{'User' if m.type == 'human' else 'Assistant'}: {text[:800]}")
+    return "\n".join(lines)[-HISTORY_CHARS:]
+
+
+def _context_note(result: ExecutionResult) -> str:
+    """What the LLM should remember about an answer: SQL, a few result rows, output, tools used."""
+    d = result.details
+    parts = [f"({result.tier}) {d.get('explanation') or result.summary}"]
+    if sql := d.get("sql"):
+        parts.append(f"SQL: {sql}")
+    if d.get("columns") and d.get("preview"):
+        rows = [" | ".join(map(str, r)) for r in d["preview"][:CONTEXT_ROWS]]
+        more = f"\n... {d['row_count']} rows in total" if d.get("row_count", 0) > CONTEXT_ROWS else ""
+        parts.append("Result:\n" + " | ".join(d["columns"]) + "\n" + "\n".join(rows) + more)
+    if out := d.get("stdout"):
+        parts.append(f"Output: {out[:400]}")
+    if steps := d.get("steps"):
+        parts.append("Tools: " + "; ".join(f"{s.get('tool')}: {s.get('summary')}" for s in steps))
+    return "\n".join(parts)[:1500]
 
 
 def preview_rows(df: pd.DataFrame, n: int = 10) -> dict[str, Any]:

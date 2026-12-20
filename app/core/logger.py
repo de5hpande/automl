@@ -26,6 +26,11 @@ def setup_logging(level: str | None = None) -> None:
     """
     level = level or get_settings().log_level
 
+    # A Windows console (cp1252) can't print characters such as the greeting emoji:
+    # replace them instead of failing the log line.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
 

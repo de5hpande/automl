@@ -21,12 +21,14 @@ class ExecutionRequest(BaseModel):
     query: str
     df: pd.DataFrame
     dataset_name: str = "dataset"
+    brief: str = ""  # DataBrief text (see app/services/data_brief.py); empty = short summary below
 
     def data_summary(self, max_columns: int = 50) -> str:
-        """Short text description of the dataset for LLM prompts.
-
-        Only column names, types and missing counts - no data values.
+        """What LLM prompts see about the data: the brief when there is one, otherwise a
+        short description (column names, types and missing counts - no data values).
         """
+        if self.brief:
+            return self.brief
         df = self.df
         lines = [f"{self.dataset_name}: {len(df)} rows, {len(df.columns)} columns"]
         for column in list(df.columns)[:max_columns]:

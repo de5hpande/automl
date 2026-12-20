@@ -124,8 +124,10 @@ if __name__ == "__main__":
     store.delete_session(session)
     config = {"configurable": {"thread_id": session}}
 
-    print("\n1) Upload")
+    print("\n1) Upload: the bot explains the gaps (no approval card yet)")
     run(graph, upload(session), config)
+    print("\n1b) 'clean it' opens the cleaning plan card")
+    run(graph, chat("clean it"), config)
     print("\n2) Edit the plan: keep only drop_duplicates")
     run(graph, Command(resume={"action": "edit", "steps": [{"name": "drop_duplicates"}]}), config)
     print("\n3) Chat 'fill missing values', then reject")
@@ -152,8 +154,9 @@ if __name__ == "__main__":
         session = f"demo-{uuid.uuid4().hex[:8]}"
         config = {"configurable": {"thread_id": session}}
 
-        print("\n1) Upload, then approve the plan")
+        print("\n1) Upload (gaps explained), say 'yes' to the offer, then approve the plan")
         run(graph, upload(session), config)
+        run(graph, chat("yes"), config)
         run(graph, Command(resume={"action": "approve"}), config)
         print("\n2) Question (read-only, no approval)")
         run(graph, chat("how many customers are on each plan?"), config)

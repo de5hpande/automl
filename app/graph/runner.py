@@ -7,6 +7,7 @@ Call the matching ensure_*() check BEFORE starting a stream, so a request
 that isn't allowed fails with a clean error instead of a half-sent stream.
 """
 
+import time
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
@@ -113,6 +114,8 @@ class SessionRunner:
 
     def _run(self, session_id: str, payload: Any) -> Iterator[StreamItem]:
         """Stream the graph's custom events, then always end with one `done` event."""
+        started = time.perf_counter()
+        logger.info("===== %s | session %s", _describe(payload), session_id)
         result = "completed"
         try:
             for event in self._graph.stream(payload, self._config(session_id), stream_mode="custom"):
@@ -131,6 +134,13 @@ class SessionRunner:
 
         view = self.view(session_id)
         last_ai = next((m["content"] for m in reversed(view["messages"]) if m["role"] == "ai"), None)
+        logger.info(
+            "===== DONE | session %s | %s | %.1f s | %r",
+            session_id,
+            view["status"] if result == "completed" else result,
+            time.perf_counter() - started,
+            " ".join(str(last_ai or "").split())[:120],
+        )
         yield {
             "event": "done",
             "data": {
@@ -154,3 +164,13 @@ class SessionRunner:
         if not values:
             raise SessionNotFoundError(f"Session '{session_id}' not found")
         return values
+
+
+def _describe(payload: Any) -> str:
+    """One-line label for the log: UPLOAD file.csv / CHAT 'message' / APPROVAL (approve)."""
+    if isinstance(payload, Command):
+        return f"APPROVAL ({(payload.resume or {}).get('action', '?')})"
+    if payload.get("action") == "upload":
+        return f"UPLOAD {payload.get('dataset_name', '')}"
+    text = str(payload["messages"][-1].content) if payload.get("messages") else ""
+    return f"CHAT {' '.join(text.split())[:120]!r}"

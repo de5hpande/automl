@@ -32,6 +32,15 @@ dependencies = [
     "httpx>=0.27",
     # Batch 2 - fuzzy matching for category typos
     "rapidfuzz>=3.9",
+    # Phase 2 - preparing data for models (encoding, outlier caps, class balance)
+    "scikit-learn>=1.5",
+    "imbalanced-learn>=0.12",
+]
+
+# Development only: install with  uv pip install -e ".[dev]"
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
 ]
 
 [build-system]
@@ -41,3 +50,6 @@ build-backend = "setuptools.build_meta"
 # Only the `app` package is part of the project (not data/, tests/ ...).
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

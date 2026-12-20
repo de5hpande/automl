@@ -33,8 +33,11 @@ class SqlGenerator(ABC):
     """Writes SQL for a request."""
 
     @abstractmethod
-    def generate(self, query: str, schema: TableSchema, previous_error: str | None = None) -> SqlDraft:
-        """Return a draft. `previous_error` is set when retrying a failed query."""
+    def generate(
+        self, query: str, schema: TableSchema, previous_error: str | None = None, notes: str = ""
+    ) -> SqlDraft:
+        """Return a draft. `previous_error` is set when retrying a failed query;
+        `notes` is the data brief (facts about the columns), added after the schema."""
 
 
 class LLMSqlGenerator(SqlGenerator):
@@ -48,13 +51,19 @@ class LLMSqlGenerator(SqlGenerator):
         model = llm or LLMFactory().create()
         self._chain = SQL_PROMPT | model.with_structured_output(SqlDraft)
 
-    def generate(self, query: str, schema: TableSchema, previous_error: str | None = None) -> SqlDraft:
+    def generate(
+        self, query: str, schema: TableSchema, previous_error: str | None = None, notes: str = ""
+    ) -> SqlDraft:
         retry_note = (
             f"\nYour previous query failed with this error, fix it:\n{previous_error}" if previous_error else ""
         )
         try:
             return self._chain.invoke(
-                {"schema": schema.to_prompt(), "query": query, "previous_error": retry_note}
+                {
+                    "schema": schema.to_prompt() + (f"\n\nData notes:\n{notes}" if notes else ""),
+                    "query": query,
+                    "previous_error": retry_note,
+                }
             )
         except Exception as exc:  # network/auth/provider errors -> one clean app error
             raise ExecutorError(f"SQL generation failed: {exc}") from exc

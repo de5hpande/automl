@@ -8,6 +8,13 @@ How it works for each column:
   3. Groups are visited from most to least frequent; a rarer group joins the first
      frequent group it is close to. The most common original spelling wins.
 Numbers inside values must match exactly ('Model 3' never merges with 'Model 5').
+
+Two safety guards stop real, different values from being merged:
+  * Word by word: both values must have the same words, and each word that differs must be
+    long enough for a real typo. A change inside a short word ('DEL -> BLR -> COK' vs
+    'DEL -> BOM -> COK') changes a code, so it means a different value.
+  * Common values are real: a "variant" with more than 30 rows and over 5% of the main
+    spelling's rows is a category of its own, not a typo.
 The result is a proposed version, so the user sees every merge before it is applied.
 """
 
@@ -31,6 +38,9 @@ _EDIT_RULES: dict[str, tuple[tuple[int, int], ...]] = {
     "loose": ((14, 3), (8, 2), (4, 1)),
 }
 _DIGITS = re.compile(r"\d+")
+_WORDS = re.compile(r"[^\W_]+")  # runs of letters/digits: 'del → blr' -> ['del', 'blr']
+COMMON_VARIANT_ROWS = 30  # a variant with more rows than this ...
+COMMON_VARIANT_SHARE = 0.05  # ... and over 5% of the main spelling's rows is a real category
 MAX_DISTINCT = 2000  # more distinct values than this = IDs or free text, not categories
 
 
@@ -60,7 +70,8 @@ class FixCategoryTyposTool(BaseDataTool):
     description = (
         "Find and merge spelling variants of the same category in text columns, e.g. 'Dehli', "
         "'delhi ' and 'DELHI' -> 'Delhi'. Uses edit distance with safe limits; the most common "
-        "spelling wins. Use keep_separate for real categories that look alike. "
+        "spelling wins. Never merges different codes ('BLR' vs 'BOM') or values common enough to be "
+        "real categories. Use keep_separate for real categories that look alike. "
         "Best after standardize_missing and normalize_text."
     )
     category = ToolCategory.CLEANING
@@ -114,7 +125,13 @@ class FixCategoryTyposTool(BaseDataTool):
             match = None
             if key not in protected:
                 match = next(
-                    (lead for lead in leaders if lead not in protected and self._close(key, lead, strictness)),
+                    (
+                        lead
+                        for lead in leaders
+                        if lead not in protected
+                        and self._close(key, lead, strictness)
+                        and not _too_common(totals[key], totals[lead])
+                    ),
                     None,
                 )
             leader_of[key] = match or key
@@ -130,12 +147,15 @@ class FixCategoryTyposTool(BaseDataTool):
 
     @staticmethod
     def _close(a: str, b: str, strictness: Strictness) -> bool:
-        """True if a and b are within the allowed edits for their length."""
+        """True if a and b are the same words except for small typos inside long-enough words.
+        A difference inside a short word (a code like 'BLR' vs 'BOM') means a different value."""
         if _DIGITS.findall(a) != _DIGITS.findall(b):
             return False
-        shorter = min(len(a), len(b))
-        allowed = next((edits for min_len, edits in _EDIT_RULES[strictness] if shorter >= min_len), 0)
-        return allowed > 0 and OSA.distance(a, b, score_cutoff=allowed) <= allowed
+        words_a, words_b = _WORDS.findall(a), _WORDS.findall(b)
+        if len(words_a) != len(words_b):
+            return "".join(words_a) == "".join(words_b)  # only spacing differs: 'new york' / 'newyork'
+        differing = [(x, y) for x, y in zip(words_a, words_b) if x != y]
+        return bool(differing) and all(_word_close(x, y, strictness) for x, y in differing)
 
     @staticmethod
     def _summary(report: dict[str, dict[str, Any]]) -> str:
@@ -144,6 +164,18 @@ class FixCategoryTyposTool(BaseDataTool):
         total = sum(r["values_changed"] for r in report.values())
         examples = [f"'{a}' -> '{b}'" for r in report.values() for a, b in r["mapping"].items()][:6]
         return f"Merged {total} value(s) in {len(report)} column(s): " + ", ".join(examples)
+
+
+def _word_close(a: str, b: str, strictness: Strictness) -> bool:
+    """True if one word is within the allowed edits for its length."""
+    shorter = min(len(a), len(b))
+    allowed = next((edits for min_len, edits in _EDIT_RULES[strictness] if shorter >= min_len), 0)
+    return allowed > 0 and OSA.distance(a, b, score_cutoff=allowed) <= allowed
+
+
+def _too_common(variant_rows: int, main_rows: int) -> bool:
+    """A frequent 'variant' is a real category (e.g. a different route), not a typo."""
+    return variant_rows > COMMON_VARIANT_ROWS and variant_rows > COMMON_VARIANT_SHARE * main_rows
 
 
 # ----------------------------------------------------------------------
@@ -166,3 +198,15 @@ if __name__ == "__main__":
 
     kept = tool.execute(data, {"keep_separate": ["Mumbay"]})
     print("keep_separate:", kept.details["columns"]["city"]["mapping"])
+
+    # Guards: codes inside routes are never merged; a common look-alike is a real category;
+    # a rare real typo in the same column is still fixed; multi-word typos still work.
+    route = (
+        ["DEL → BOM → COK"] * 200 + ["DEL → BLR → COK"] * 2
+        + ["Hyderabad"] * 500 + ["Hyderabaad"] * 40
+        + ["Secunderabad"] * 500 + ["Secundrabad"] * 3
+        + ["Los Angeles"] * 20 + ["Los Angles"]
+    )
+    guarded = tool.execute(pd.DataFrame({"route": route}))
+    print("\nguards:", guarded.details["columns"]["route"]["mapping"])
+    print("expect: only 'Secundrabad' and 'Los Angles' merged (codes and the common 'Hyderabaad' kept)")

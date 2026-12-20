@@ -60,7 +60,7 @@ class SqlExecutor(BaseExecutor):
                 title = "Writing SQL" if attempt == 1 else "Fixing SQL"
                 payload = {"previous_error": error} if error else {}
                 with emitter.step(title, parent_id=parent_id, **payload) as step:
-                    draft = self._generator.generate(request.query, schema, previous_error=error)
+                    draft = self._generator.generate(request.query, schema, previous_error=error, notes=request.brief)
                     step.set_result(explanation=draft.explanation)
 
                 if not draft.can_answer:
@@ -152,7 +152,7 @@ if __name__ == "__main__":
         def __init__(self, drafts: list[SqlDraft]) -> None:
             self._drafts = iter(drafts)
 
-        def generate(self, query, schema, previous_error=None):
+        def generate(self, query, schema, previous_error=None, notes=""):
             if previous_error:
                 print(f"    (generator received error: {previous_error[:60]}...)")
             return next(self._drafts)

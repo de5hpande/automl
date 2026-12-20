@@ -25,6 +25,9 @@ class SessionState(MessagesState, total=False):
     history: list[dict[str, Any]]       # accepted versions, oldest first
     profile: dict[str, Any] | None      # DatasetProfile of the uploaded data
     pending: dict[str, Any] | None      # proposal waiting for approval (shown in the UI)
+    cleaning_offered: bool              # gaps explained after upload; agreeing opens the cleaning plan card
+    brief: str                          # compact data description for LLM prompts (refreshed after changes)
+    recipe: dict[str, Any] | None       # last applied ML preparation recipe + where the prepared data is
 
 
 class PendingKind(StrEnum):
@@ -33,6 +36,7 @@ class PendingKind(StrEnum):
     CLEANING_PLAN = "cleaning_plan"     # tool steps, nothing run yet
     DATA_CHANGE = "data_change"         # tools/SQL result, saved as a proposed version
     SANDBOX_CODE = "sandbox_code"       # code, not run yet
+    ML_RECIPE = "ml_recipe"             # how to prepare columns for a model, nothing run yet
 
 
 class ReviewDecision(BaseModel):
