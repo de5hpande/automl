@@ -13,7 +13,14 @@ MAX_COLUMNS = 60   # one line each; the rest are only counted
 MAX_LINE = 260     # per column line
 RARE_PLACEHOLDER_PCT = 1  # same rule as the cleaning planner: rarer 'NAN' / 'NA' in text columns are real values
 
-_CONVERSION_TEXT = {"to_boolean": "yes/no", "convert_types": "numbers", "parse_dates": "dates"}
+_CONVERSION_TEXT = {
+    "to_boolean": "yes/no",
+    "convert_types": "numbers",
+    "parse_duration": "durations",
+    "parse_time_of_day": "times of day",
+    "parse_quantity": "numbers with a unit",
+    "parse_dates": "dates",
+}
 
 
 def build_brief(profile: DatasetProfile) -> str:

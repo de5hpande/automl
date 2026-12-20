@@ -40,6 +40,7 @@ from app.preprocessing.recipe import Recipe
 from app.services.data_brief import build_brief
 from app.services.gap_report import describe_gaps
 from app.services.intent_classifier import Intent, IntentDecision
+from app.services.replies import describe_prepared, describe_saved
 from app.services.profiling_service import DatasetProfile
 from app.tools.base import to_python
 
@@ -216,12 +217,17 @@ class SessionNodes:
             profile = self._deps.profiler.profile(request.df, state["dataset_name"])
             left = self._deps.cleaning_planner.plan(profile, self._deps.registry.names()).steps
             target = _named_column(message, request.df.columns) or profile.target_guess
-            recipe = None if left or not target else self._deps.recipe_planner.plan(profile, request.df, target)
+            suggest_cleaning = bool(left) and not state.get("cleaning_decided") and not _ANYWAY.search(message)
+            recipe = None
+            if target and not suggest_cleaning:
+                recipe = self._deps.recipe_planner.plan(profile, request.df, target)
             step.set_result(target=target, cleaning_left=len(left))
 
-        if left:
-            reply = (f"Let's finish cleaning first: {len(left)} cleaning step(s) are still open. "
-                     'Say **"clean it"** to see them.')
+        version = state["dataset"]["version"]
+        if suggest_cleaning:  # never reviewed: suggest it once; the user can still go on
+            reply = (f"Before preparing for a model: {len(left)} cleaning step(s) haven't been reviewed yet. "
+                     'Say **"clean it"** to see them, or **"prepare anyway"** to use version '
+                     f"{version} as it is.")
             return {"cleaning_offered": True, "messages": [AIMessage(reply)]}
         if recipe is None:
             return {"messages": [AIMessage('Which column do you want to predict? For example: "prepare to predict Price".')]}
@@ -231,7 +237,10 @@ class SessionNodes:
             "recipe": recipe.model_dump(),
         }
         emitter.approval_required(pending["kind"], pending, title="Approve the ML preparation")
-        return {"pending": pending, "cleaning_offered": False, "messages": [AIMessage(explain_recipe(recipe))]}
+        text = explain_recipe(recipe) + f"\n\nThis uses your latest data, version {version}."
+        if left:  # the user skipped these on purpose
+            text += f" {len(left)} cleaning step(s) you skipped are not applied."
+        return {"pending": pending, "cleaning_offered": False, "messages": [AIMessage(text)]}
 
     def _request(self, state: SessionState, query: str) -> ExecutionRequest | None:
         if not state.get("dataset"):
@@ -307,7 +316,10 @@ class SessionNodes:
 
         if decision.action == "reject":
             note = f" Feedback noted: {decision.feedback}" if decision.feedback else ""
-            return Command(goto=END, update={"pending": None, "messages": [AIMessage(f"Okay, I did not apply it.{note}")]})
+            update: dict[str, Any] = {"pending": None, "messages": [AIMessage(f"Okay, I did not apply it.{note}")]}
+            if pending["kind"] == PendingKind.CLEANING_PLAN:
+                update["cleaning_decided"] = True
+            return Command(goto=END, update=update)
 
         if decision.action == "edit":
             try:
@@ -345,14 +357,15 @@ class SessionNodes:
 
         try:
             with emitter.step(f"Applying {kind.replace('_', ' ')}") as step:
-                version, summary = self._apply(kind, pending, state, emitter, step.step_id)
+                version, summary, changes = self._apply(kind, pending, state, emitter, step.step_id)
                 step.set_result(summary=summary)
         except AppError as exc:
             emitter.error(exc.message, exc.code)
             return {"pending": None, "messages": [AIMessage(f"Could not apply the change: {exc.message}")]}
 
+        decided = {"cleaning_decided": True} if kind == PendingKind.CLEANING_PLAN else {}
         if version is None:
-            return {"pending": None, "messages": [AIMessage(f"{summary} (no data changed)")]}
+            return {"pending": None, **decided, "messages": [AIMessage(f"Nothing needed changing: {summary}")]}
 
         ref = version.model_dump(mode="json")
         emitter.card("dataset_version", ref, title=f"Saved version {version.version}")
@@ -368,7 +381,8 @@ class SessionNodes:
             "history": [*state.get("history", []), ref],
             "profile": profile.model_dump(mode="json"),
             "brief": brief,
-            "messages": [AIMessage(f"Done: {summary}")],
+            **decided,
+            "messages": [AIMessage(describe_saved(version.version, _shape(state["dataset"]), df.shape, changes))],
         }
 
     def _apply_recipe(self, state: SessionState, pending: dict, emitter: EventEmitter) -> dict[str, Any]:
@@ -384,17 +398,19 @@ class SessionNodes:
             emitter.error(exc.message, exc.code)
             return {"pending": None, "messages": [AIMessage(f"Could not prepare the data: {exc.message}")]}
         _show_first_rows(emitter, prepared.train, "of the prepared training data")
-        reply = f"Done: {prepared.summary}. Your cleaned data is unchanged. Training a model comes next."
+        reply = describe_prepared(prepared, recipe, state["dataset"]["version"])
         return {"pending": None, "recipe": ref, "messages": [AIMessage(reply)]}
 
     def _apply(
         self, kind: str, pending: dict, state: SessionState, emitter: EventEmitter, parent_id: str
-    ) -> tuple[DatasetVersion | None, str]:
-        """Returns (new version or None if nothing changed, summary)."""
+    ) -> tuple[DatasetVersion | None, str, list[str]]:
+        """Returns (new version or None if nothing changed, summary, one line per change)."""
         if kind == PendingKind.DATA_CHANGE:
             # Already computed and saved as a proposal before review: make it current, with a final label.
             version = DatasetVersion.model_validate(pending["version"])
-            return version.model_copy(update={"note": pending["summary"][:200]}), pending["summary"]
+            changes = [d["summary"] for d in pending.get("tool_details", []) if d.get("summary")]
+            note = pending["summary"][:200]
+            return version.model_copy(update={"note": note}), pending["summary"], changes or [pending["summary"]]
 
         request = ExecutionRequest(
             query=pending.get("query", ""),
@@ -413,9 +429,11 @@ class SessionNodes:
         else:
             raise ExecutorError(f"Unknown proposal kind '{kind}'")
 
+        changes = [s["summary"] for s in result.details.get("steps", []) if s.get("summary")] or [result.summary]
         if not result.changed_data:
-            return None, result.summary
-        return self._deps.store.save(state["session_id"], result.df, note=result.summary[:200]), result.summary
+            return None, result.summary, changes
+        version = self._deps.store.save(state["session_id"], result.df, note=result.summary[:200])
+        return version, result.summary, changes
 
     # ------------------------------------------------------------------
     # Helpers
@@ -431,6 +449,14 @@ class SessionNodes:
 
 def _last_user_message(state: SessionState) -> str:
     return next((str(m.content) for m in reversed(state.get("messages", [])) if m.type == "human"), "")
+
+
+_ANYWAY = re.compile(r"\b(anyway|as it is|as is|skip (the )?cleaning|without cleaning)\b", re.I)
+
+
+def _shape(dataset: dict[str, Any]) -> tuple[int, int]:
+    """(rows, columns) of a stored dataset version reference."""
+    return int(dataset.get("rows") or 0), len(dataset.get("columns") or [])
 
 
 def _named_column(message: str, columns: Iterable[str]) -> str | None:

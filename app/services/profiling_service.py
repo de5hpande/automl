@@ -115,6 +115,9 @@ class ProfilingService:
         "to_boolean": "boolean_like",
         "convert_types": "numeric_as_text",
         "parse_dates": "date_as_text",
+        "parse_duration": "duration_as_text",
+        "parse_time_of_day": "time_as_text",
+        "parse_quantity": "quantity_as_text",
     }
 
     def __init__(self, detector: ColumnHintDetector | None = None) -> None:

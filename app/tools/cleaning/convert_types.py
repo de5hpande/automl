@@ -50,6 +50,11 @@ class ConvertTypesArgs(BaseModel):
         default=False,
         description="For 'number'/'integer': read k/m/b suffixes, e.g. '1.2k' -> 1200, '3M' -> 3000000.",
     )
+    allow_leading_zeros: bool = Field(
+        default=False,
+        description="Convert values like '00501' anyway. By default they are refused: leading zeros "
+        "usually mean a code (ZIP, PIN, ID) and a number would lose them.",
+    )
 
 
 @register_tool
@@ -72,6 +77,8 @@ class ConvertTypesTool(BaseDataTool):
         report: dict[str, dict[str, Any]] = {}
         for column in args.columns:
             before = df[column]
+            if args.to in ("number", "integer") and not args.allow_leading_zeros:
+                self._refuse_codes(column, before)
             after, failed = self._convert(before, args)
 
             if failed.any() and args.on_error == "fail":
@@ -87,6 +94,18 @@ class ConvertTypesTool(BaseDataTool):
         return ToolResult(summary=summary, df=df, details={"columns": report})
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _refuse_codes(column: str, series: pd.Series) -> None:
+        """Values like '00501' are codes (ZIP, PIN, ID): a number would silently drop the zeros."""
+        if pd.api.types.is_numeric_dtype(series):
+            return
+        zeros = series.astype("string").str.strip().str.fullmatch(r"[-+]?0\d+", na=False)
+        if zeros.any():
+            raise ToolError(
+                f"'{column}' has values with leading zeros (e.g. '{series[zeros].iloc[0]}'): it looks like a code "
+                "(ZIP, PIN, ID), and a number would lose the zeros. Kept as text."
+            )
+
     def _convert(self, series: pd.Series, args: ConvertTypesArgs) -> tuple[pd.Series, pd.Series]:
         """Return (converted series, mask of values that failed). One branch per target type."""
         no_failures = pd.Series(False, index=series.index)

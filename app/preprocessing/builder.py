@@ -129,6 +129,7 @@ class RecipeBuilder:
             "test_rows": len(test),
             "features": [str(c) for c in train.columns[:-1]],
             "balance": recipe.balance,
+            "added_rows": added,
             "classes": [str(c) for c in target_encoder.classes_] if target_encoder is not None else None,
         }
         return PreparedData(train, test, transformer, target_encoder, summary, details)

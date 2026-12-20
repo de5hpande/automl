@@ -62,21 +62,43 @@ class RuleCleaningPlanner(CleaningPlanner):
     INDICATOR_PCT = 20        # at or above (and below HIGH): add a was-missing flag before filling
     RARE_PLACEHOLDER_PCT = 1  # in ID-like / free-text columns, rarer placeholders are probably real values
     PROTECTED_FLAGS = {"identifier", "possible_leakage"}
-    CONVERSION_ORDER: tuple[str, ...] = ("to_boolean", "convert_types", "parse_dates")
+    CONVERSION_ORDER: tuple[str, ...] = (
+        "to_boolean", "convert_types", "parse_duration", "parse_time_of_day", "parse_quantity", "parse_dates"
+    )
     CONVERSION_LABEL = {
         "to_boolean": "True/false values stored as text",
         "convert_types": "Numbers stored as text",
+        "parse_duration": "Durations stored as text (become minutes)",
+        "parse_time_of_day": "Times of day stored as text (become hour and minute)",
+        "parse_quantity": "Numbers with a unit or word stored as text",
         "parse_dates": "Dates stored as text",
     }
-    KIND_AFTER = {"to_boolean": "boolean", "convert_types": "numeric", "parse_dates": "datetime"}
+    KIND_AFTER = {
+        "to_boolean": "boolean", "convert_types": "numeric", "parse_duration": "numeric",
+        "parse_time_of_day": "numeric", "parse_quantity": "numeric", "parse_dates": "datetime",
+    }
 
     def plan(self, profile: DatasetProfile, available_tools: list[str]) -> CleaningPlan:
         plan = CleaningPlan()
         tools = set(available_tools)
 
+        renamed: dict[str, list[str]] = {}  # conversions that rename/split columns ('Duration' -> 'Duration_min')
+
         def add(name: str, args: dict[str, Any], reason: str) -> None:
-            if name in tools:  # a removed tool simply drops out of the plan
-                plan.steps.append(PlanStep(name=name, args=args, reason=reason))
+            if name not in tools:  # a removed tool simply drops out of the plan
+                return
+            if "columns" in args:  # later steps must use the names the earlier steps created
+                args = {**args, "columns": [n for c in args["columns"] for n in renamed.get(c, [c])]}
+            plan.steps.append(PlanStep(name=name, args=args, reason=reason))
+            if name in self.CONVERSION_ORDER:
+                for column in args.get("columns", []):
+                    suffixes = column_hint_suffixes.get(column) or []
+                    if suffixes:
+                        renamed[column] = [f"{column}{s}" for s in suffixes]
+
+        column_hint_suffixes = {
+            c.name: c.hints.conversion.new_suffixes for c in profile.columns if c.hints.conversion
+        }
 
         protected = {c.name for c in profile.columns if self.PROTECTED_FLAGS & set(c.flags)}
         if profile.target_guess:

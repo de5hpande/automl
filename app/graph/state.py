@@ -28,6 +28,7 @@ class SessionState(MessagesState, total=False):
     cleaning_offered: bool              # gaps explained after upload; agreeing opens the cleaning plan card
     brief: str                          # compact data description for LLM prompts (refreshed after changes)
     recipe: dict[str, Any] | None       # last applied ML preparation recipe + where the prepared data is
+    cleaning_decided: bool              # user approved, edited or rejected a cleaning plan: don't ask again
 
 
 class PendingKind(StrEnum):

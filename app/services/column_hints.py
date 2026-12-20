@@ -16,7 +16,10 @@ from app.core.exceptions import ToolError
 from app.tools.base import ToolResult, category_columns, is_date_like, text_mask
 from app.tools.registry import ToolRegistry, tool_registry
 
-ConversionTool = Literal["to_boolean", "convert_types", "parse_dates"]
+ConversionTool = Literal[
+    "to_boolean", "convert_types", "parse_duration", "parse_time_of_day", "parse_quantity", "parse_dates"
+]
+_DURATION_WORDS = r"\d\s*(?:h|hrs?|hours?|days?|d|mins?|minutes?|secs?|seconds?)(?![a-z])"
 _COL = "value"  # every dry run works on a one-column frame with this name
 
 
@@ -27,6 +30,7 @@ class ConversionHint(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)  # tool args except 'columns' / 'on_error'
     failure_share: float = 0.0                          # share of values that would become missing
     examples: list[str] = Field(default_factory=list)   # values that would not convert
+    new_suffixes: list[str] = Field(default_factory=list)  # renamed/split columns: ['_min'], ['_hour', '_minute']
 
 
 class ColumnHints(BaseModel):
@@ -47,6 +51,8 @@ class ColumnHintDetector:
 
     SAMPLE_SIZE = 20_000      # type checks run on at most this many values
     MAX_FAILURE_SHARE = 0.05  # suggest a conversion if at most 5% of values would fail
+    MOSTLY_NUMBERS = 0.5      # no conversion fits, but at least this share are numbers -> ask the user
+    EXPLAINED_REFUSALS = {"parse_dates", "convert_types"}  # their refusals help the user; others just mean "no"
     RARE_SHARE = 0.01
 
     def __init__(self, registry: ToolRegistry | None = None) -> None:
@@ -87,37 +93,63 @@ class ColumnHintDetector:
         hints.rare_categories = int((share < self.RARE_SHARE).sum())
 
     def _conversion_hint(self, frame: pd.DataFrame, hints: ColumnHints, column: str) -> None:
-        """Try true/false, then numbers ('.' then ',' decimals), then dates; keep the first that fits."""
+        """Try the conversions from strictest to loosest; keep the first that fits:
+        true/false, numbers ('.' then ',' decimals), durations, k/M/B amounts, time of day,
+        numbers with a unit, dates. Durations and k/M/B are only tried when the values clearly
+        use them, so '5m' (minutes? metres?) never becomes 5 million."""
         sample = frame if len(frame) <= self.SAMPLE_SIZE else frame.sample(self.SAMPLE_SIZE, random_state=0)
+        values = sample[_COL]
         candidates: list[tuple[ConversionTool, dict[str, Any]]] = [
             ("to_boolean", {}),
             ("convert_types", {"to": "number"}),
             ("convert_types", {"to": "number", "decimal_separator": ","}),
         ]
-        if is_date_like(sample[_COL]):
+        if _share(values, _DURATION_WORDS) > 0.5:
+            candidates.append(("parse_duration", {}))
+        if _has_scale_suffix(values):
+            candidates.append(("convert_types", {"to": "number", "scale_suffixes": True}))
+        candidates += [("parse_time_of_day", {}), ("parse_quantity", {})]
+        if is_date_like(values):
             candidates.append(("parse_dates", {}))
+        numeric_share = 0.0
 
         for tool, args in candidates:
             try:
                 result = self._dry_run(tool, sample, {**args, "on_error": "set_missing"}, raise_errors=True)
-            except ToolError as exc:  # e.g. mixed day/month order: worth telling the user
-                hints.problem = exc.message.replace(f"'{_COL}'", f"'{column}'")
+            except ToolError as exc:  # mixed day/month order, or a code with leading zeros: tell the user
+                if tool in self.EXPLAINED_REFUSALS:
+                    hints.problem = exc.message.replace(f"'{_COL}'", f"'{column}'")
                 continue
             if result is None:
                 continue
-            failed = result.df[_COL].isna()  # every value was present before the dry run
+            if tool == "parse_quantity" and _units(result) == {"m"}:  # minutes or metres? don't guess
+                hints.problem = f"'{column}' uses 'm': minutes or metres? Say which, and it can become a number"
+                continue
+            column_after = next(iter(result.df.columns))  # some tools rename ('value' -> 'value_min')
+            failed = result.df[column_after].isna()  # every value was present before the dry run
             share = float(failed.mean())
+            if tool == "convert_types" and not args.get("scale_suffixes"):
+                numeric_share = max(numeric_share, 1 - share)
             if share > self.MAX_FAILURE_SHARE:
                 continue
-            if tool == "convert_types" and (result.df[_COL].dropna() % 1 == 0).all():
+            if tool == "convert_types" and (result.df[column_after].dropna() % 1 == 0).all():
                 args = {**args, "to": "integer"}
             hints.conversion = ConversionHint(
                 tool=tool,
                 args=args,
                 failure_share=round(share, 4),
                 examples=sorted({str(v) for v in sample.loc[failed, _COL]})[:5],
+                new_suffixes=[str(c)[len(_COL):] for c in result.df.columns if str(c) != _COL],
             )
             return
+
+        if numeric_share >= self.MOSTLY_NUMBERS and not hints.problem:
+            numbers = pd.to_numeric(values, errors="coerce")
+            examples = sorted({str(v) for v in values[numbers.isna()]})[:3]
+            hints.problem = (
+                f"{numeric_share:.0%} of values are numbers, but some are not (e.g. {examples}): "
+                "fix them, or say they can become missing"
+            )
 
     def _dry_run(
         self, name: str, frame: pd.DataFrame, args: dict[str, Any], raise_errors: bool = False
@@ -132,6 +164,19 @@ class ColumnHintDetector:
                 raise
             return None
 
+
+def _units(result: ToolResult) -> set[str]:
+    return {str(c.get("unit")) for c in result.details.get("columns", {}).values()}
+
+def _share(values: pd.Series, pattern: str) -> float:
+    """Share of values containing the pattern (case ignored)."""
+    return float(values.astype(str).str.contains(pattern, case=False, regex=True).mean())
+
+
+def _has_scale_suffix(values: pd.Series) -> bool:
+    """'1.2k', '3M', '2B' - but not when the only suffix is lowercase 'm' (minutes? metres?)."""
+    suffixes = values.astype(str).str.extract(r"\d\s*([kKmMbB])\s*$")[0].dropna()
+    return not suffixes.empty and set(suffixes) != {"m"}
 
 # ----------------------------------------------------------------------
 # Manual check:  python app/services/column_hints.py
