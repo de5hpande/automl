@@ -7,6 +7,7 @@
     off_topic - not about data at all                    -> polite redirect
     clean     - "clean it", or "yes" to the cleaning offer -> cleaning plan approval card
     prepare   - "prepare it for ML", "encode the columns"  -> ML preparation (recipe) approval card
+    train     - "train a model", "which model is best"     -> training plan approval card
     data      - anything about THIS dataset              -> router -> tools / sql / sandbox
 
 'clean' depends on the conversation ("yes" only means clean right after the offer),
@@ -46,6 +47,7 @@ class Intent(StrEnum):
     OFF_TOPIC = "off_topic"
     CLEAN = "clean"
     PREPARE = "prepare"
+    TRAIN = "train"
     DATA = "data"
 
 
@@ -94,8 +96,9 @@ class KeywordIntentClassifier(IntentClassifier):
     ]
     OFFLINE_RULES: list[tuple[str, Intent]] = [
         (r"(clean( it| the data)?|do it|yes( please)?|go ahead|fix it|start cleaning)", Intent.CLEAN),
-        (r"(prepare( it| the data)?( for (ml|machine learning|a model|modell?ing))?|make it model ready|"
+        (r"(prepare( it| the data)?( for (ml|machine learning|a model|modell?ing))?( anyway)?|make it model ready|"
          r"encode( the columns)?)", Intent.PREPARE),
+        (r"(train( it| a model| the model| models)?|build a model|find the best model|start training)", Intent.TRAIN),
     ]
 
     def __init__(self, offline: bool = True) -> None:
@@ -168,6 +171,9 @@ if __name__ == "__main__":
         ("fill missing Market Category with 'Unknown'", offer, "data"),
         ("prepare the data for machine learning", "", "prepare"),
         ("encode the columns and handle the imbalance, I want to predict ETF", sql_answer, "prepare"),
+        ("train a model", "", "train"),
+        ("which algorithm works best for predicting Sales? compare them", "", "train"),
+        ("train only random forest and xgboost", "", "train"),
     ]
     print("=== KeywordIntentClassifier (offline stand-in) ===")
     for message, _, _ in cases[:4]:

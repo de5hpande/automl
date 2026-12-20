@@ -87,6 +87,7 @@ class PreparedData:
     target_encoder: LabelEncoder | None     # classification: class name <-> number
     summary: str
     details: dict[str, Any] = field(default_factory=dict)
+    train_real: pd.DataFrame | None = None  # training rows BEFORE balancing (model comparison uses these)
 
 
 class RecipeBuilder:
@@ -115,6 +116,7 @@ class RecipeBuilder:
         train = transformer.fit_transform(X_train, y_train_n)  # learned from TRAINING rows only
         test = transformer.transform(X_test)
         rows_before = len(train)
+        train_real = train.reset_index(drop=True).assign(**{recipe.target: y_train_n})
         train, y_train_n = self._balance(recipe, train, y_train_n)
 
         train = train.reset_index(drop=True).assign(**{recipe.target: y_train_n})
@@ -132,7 +134,7 @@ class RecipeBuilder:
             "added_rows": added,
             "classes": [str(c) for c in target_encoder.classes_] if target_encoder is not None else None,
         }
-        return PreparedData(train, test, transformer, target_encoder, summary, details)
+        return PreparedData(train, test, transformer, target_encoder, summary, details, train_real)
 
     # ------------------------------------------------------------------
     @staticmethod

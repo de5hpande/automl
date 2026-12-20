@@ -68,6 +68,12 @@ def get_dataset(session_id: SessionId, runner: Runner, limit: Annotated[int, Que
     return runner.dataset_preview(session_id, limit)
 
 
+@router.get("/{session_id}/training")
+def get_training(session_id: SessionId, runner: Runner) -> dict:
+    """Results of the last training run: leaderboard, test scores, confusion / ROC / thresholds, actual vs predicted."""
+    return runner.training_results(session_id)
+
+
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_session(session_id: SessionId, runner: Runner) -> Response:
     runner.delete(session_id)
@@ -147,6 +153,8 @@ if __name__ == "__main__":
         body = client.get(f"/sessions/{sid}", headers=headers).json()
         print("   status:", body["status"], "| messages:", len(body["messages"]),
               "| versions:", [v["version"] for v in body["history"]])
+        print("\nGET training before any model is trained (expect 409)")
+        show(client.get(f"/sessions/{sid}/training", headers=headers))
         print("\nPOST upload a .txt (expect 400)")
         show(client.post(f"/sessions/{sid}/upload", headers=headers, files={"file": ("notes.txt", b"x", "text/plain")}))
         print("\nDELETE session")

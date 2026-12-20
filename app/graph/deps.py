@@ -13,6 +13,8 @@ from app.services.cleaning_planner import CleaningPlanner, RuleCleaningPlanner
 from app.services.intent_classifier import IntentClassifier, KeywordIntentClassifier
 from app.services.profiling_service import ProfilingService
 from app.tools.registry import ToolRegistry
+from app.training.store import TrainingStore
+from app.training.trainer import Trainer
 
 
 @dataclass
@@ -27,6 +29,8 @@ class GraphDeps:
     recipe_planner: RecipePlanner = field(default_factory=RuleRecipePlanner)   # how to prepare columns for ML
     recipe_builder: RecipeBuilder = field(default_factory=RecipeBuilder)       # fits it (training rows only)
     recipe_store: RecipeStore | None = None                                    # saves prepared data (None: not saved)
+    trainer: Trainer = field(default_factory=Trainer)                          # compares models, keeps the best
+    training_store: TrainingStore | None = None                                # saves the model + results.json
 
 
 def create_default_deps(settings: Settings | None = None) -> GraphDeps:
@@ -56,4 +60,5 @@ def create_default_deps(settings: Settings | None = None) -> GraphDeps:
         sandbox=sandbox,
         intent_classifier=LLMIntentClassifier(),
         recipe_store=RecipeStore(s.data_dir),
+        training_store=TrainingStore(s.data_dir),
     )

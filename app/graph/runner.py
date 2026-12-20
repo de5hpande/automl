@@ -7,6 +7,7 @@ Call the matching ensure_*() check BEFORE starting a stream, so a request
 that isn't allowed fails with a clean error instead of a half-sent stream.
 """
 
+import json
 import time
 from collections.abc import Iterator
 from enum import StrEnum
@@ -62,6 +63,7 @@ class SessionRunner:
             "history": values.get("history", []),
             "profile": values.get("profile"),
             "pending": values.get("pending") if status == SessionStatus.WAITING_APPROVAL else None,
+            "training": values.get("training"),
             "messages": [{"role": m.type, "content": m.content} for m in values.get("messages", [])],
         }
 
@@ -72,6 +74,14 @@ class SessionRunner:
         version = DatasetVersion.model_validate(values["dataset"])
         df = self._store.load(version)
         return {"version": version.version, "row_count": len(df), **preview_rows(df, limit)}
+
+    def training_results(self, session_id: str) -> dict[str, Any]:
+        """Leaderboard, test scores and chart data of the last training run (for the evaluation page)."""
+        training = self._values(session_id).get("training") or {}
+        path = Path(training["folder"]) / "results.json" if training.get("folder") else None
+        if path is None or not path.exists():
+            raise SessionConflictError("No model has been trained in this session yet", code="no_training")
+        return json.loads(path.read_text(encoding="utf-8"))
 
     # ------------------------------------------------------------------
     # Checks (call before streaming)

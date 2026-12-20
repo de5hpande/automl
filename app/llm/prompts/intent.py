@@ -18,6 +18,10 @@ Intents:
 - prepare: the user wants the data made ready for machine learning / a model - encoding categories,
   handling outliers or class imbalance ("prepare it for ML", "encode the columns", "make it model ready",
   "prepare to predict Price").
+- train: the user wants models trained, compared or the best model found for THIS data ("train a model",
+  "which model is best", "compare algorithms", "which algorithm works best for predicting Sales?",
+  "train only random forest", "build the model", "train again"). Asking which model or algorithm suits
+  this dataset is train, not concept; only a general definition ("what is XGBoost?") is concept.
 - data: anything about THIS dataset - questions, specific changes, charts, statistics.
   A specific change ("fill missing months with the median") is data, not clean.
 

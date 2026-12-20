@@ -126,3 +126,9 @@ class PreprocessingError(AppError):
     """Preparing data for a model failed."""
 
     code = "preprocessing_error"
+
+
+class TrainingError(AppError):
+    """Training or comparing models failed."""
+
+    code = "training_error"

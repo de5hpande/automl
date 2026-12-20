@@ -33,8 +33,10 @@ dependencies = [
     # Batch 2 - fuzzy matching for category typos
     "rapidfuzz>=3.9",
     # Phase 2 - preparing data for models (encoding, outlier caps, class balance)
-    "scikit-learn>=1.5",
+    "scikit-learn>=1.10",
     "imbalanced-learn>=0.12",
+    "xgboost>=2.0",
+    "lightgbm>=4.0",
 ]
 
 # Development only: install with  uv pip install -e ".[dev]"

@@ -29,6 +29,7 @@ class SessionState(MessagesState, total=False):
     brief: str                          # compact data description for LLM prompts (refreshed after changes)
     recipe: dict[str, Any] | None       # last applied ML preparation recipe + where the prepared data is
     cleaning_decided: bool              # user approved, edited or rejected a cleaning plan: don't ask again
+    training: dict[str, Any] | None     # last trained model: best name, scores, where results.json is
 
 
 class PendingKind(StrEnum):
@@ -38,12 +39,13 @@ class PendingKind(StrEnum):
     DATA_CHANGE = "data_change"         # tools/SQL result, saved as a proposed version
     SANDBOX_CODE = "sandbox_code"       # code, not run yet
     ML_RECIPE = "ml_recipe"             # how to prepare columns for a model, nothing run yet
+    TRAINING_PLAN = "training_plan"     # which models to compare, nothing trained yet
 
 
 class ReviewDecision(BaseModel):
     """The user's answer to an approval request (the `Command(resume=...)` value)."""
 
     action: Literal["approve", "reject", "edit"]
-    steps: list[dict[str, Any]] | None = None   # edit a cleaning plan: the new steps
+    steps: list[dict[str, Any]] | None = None   # edit a plan: the new steps (training: [{"name": model}])
     code: str | None = None                     # edit sandbox code
     feedback: str = ""
